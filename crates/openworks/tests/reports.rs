@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use memory::{ok, send};
 use openworks::{Openworks, Response};
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{jobs, reports, series, tasks, workers};
+use openworks_db::{attachments, jobs, reports, series, tasks, workers};
 use table::{Trail, change, select, text};
 
 #[derive(Clone, Default)]
@@ -15,6 +15,10 @@ struct Store {
     reports: Vec<Row>,
     hours: Vec<Row>,
     progress: Vec<Row>,
+    weather: Vec<Row>,
+    issues: Vec<Row>,
+    photos: Vec<Row>,
+    files: Vec<Row>,
     archived: Vec<Value>,
     last: i64,
     trail: Trail,
@@ -99,6 +103,17 @@ impl Store {
                 self.hours.push(p.to_vec());
                 Vec::new()
             }
+            reports::BY_DAY => self.by_day(p),
+            reports::REPORTED => {
+                let on_task = self.hours.iter().filter(|h| h[0] == p[0] && h[3] == p[1]);
+                vec![vec![Value::Int(on_task.map(|h| int(&h[5])).sum())]]
+            }
+            _ => self.detail_rows(sql, p),
+        }
+    }
+
+    fn detail_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
+        match sql {
             reports::PROGRESS => of(&self.progress, p),
             reports::CLEAR_PROGRESS => {
                 self.progress.retain(|g| g[..2] != p[..2]);
@@ -108,10 +123,41 @@ impl Store {
                 self.progress.push(p.to_vec());
                 Vec::new()
             }
-            reports::BY_DAY => self.by_day(p),
-            reports::REPORTED => {
-                let on_task = self.hours.iter().filter(|h| h[0] == p[0] && h[3] == p[1]);
-                vec![vec![Value::Int(on_task.map(|h| int(&h[5])).sum())]]
+            reports::WEATHER => of(&self.weather, p),
+            reports::CLEAR_WEATHER => {
+                self.weather.retain(|w| w[..2] != p[..2]);
+                Vec::new()
+            }
+            reports::ADD_WEATHER => {
+                self.weather.push(p.to_vec());
+                Vec::new()
+            }
+            reports::ISSUES => of(&self.issues, p)
+                .into_iter()
+                .map(|i| vec![text(&int(&i[0]).to_string()), i[1].clone()])
+                .collect(),
+            reports::CLEAR_ISSUES => {
+                self.issues.retain(|i| i[..2] != p[..2]);
+                Vec::new()
+            }
+            reports::ADD_ISSUE => {
+                self.issues.push(p.to_vec());
+                Vec::new()
+            }
+            reports::ADD_PHOTO => {
+                self.photos.push(p.to_vec());
+                Vec::new()
+            }
+            reports::PHOTOS => select(&self.photos, |f| f[0] == p[0] && f[2] == p[1])
+                .into_iter()
+                .filter_map(|f| {
+                    let file = self.files.iter().find(|a| a[1] == f[0])?;
+                    Some(vec![f[0].clone(), f[2].clone(), file[3].clone(), file[4].clone()])
+                })
+                .collect(),
+            attachments::ADD => {
+                self.files.push(p.to_vec());
+                Vec::new()
             }
             _ => Vec::new(),
         }
@@ -450,4 +496,128 @@ fn a_task_with_hours_reported_on_it_is_not_archived() {
     ok(post("/daily-reports/set-hours", "owner", &id));
     assert_eq!(ok(post("/tasks/archive", "owner", "t1")), "t1");
     assert_eq!(host.store().archived, [text("t2"), text("t1")]);
+}
+
+#[test]
+fn a_report_holds_weather_intervals_that_do_not_overlap() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+
+    let set = |lines: &str| post("/daily-reports/set-weather", "member", &format!("{id}\n{lines}"));
+    assert_eq!(ok(set("12:00\t17:30\train\n07:00\t12:00\tclear")), id);
+    assert_eq!(
+        ok(post("/daily-reports/weather", "viewer", &id)),
+        concat!(
+            r#"[{"id":"07:00","ends":"12:00","condition":"clear","ext":{}},"#,
+            r#"{"id":"12:00","ends":"17:30","condition":"rain","ext":{}}]"#
+        )
+    );
+
+    let line = |line: &str| format!("{id}\n{line}");
+    refused(
+        post,
+        &[
+            (
+                "/daily-reports/set-weather",
+                "owner",
+                &line("07:00\t12:00\tclear\n11:00\t13:00\train"),
+                400,
+            ),
+            ("/daily-reports/set-weather", "owner", &line("12:00\t07:00\tclear"), 400),
+            ("/daily-reports/set-weather", "owner", &line("07:00\t07:00\tclear"), 400),
+            ("/daily-reports/set-weather", "owner", &line("7:00\t12:00\tclear"), 400),
+            ("/daily-reports/set-weather", "owner", &line("07:00\t24:00\tclear"), 400),
+            ("/daily-reports/set-weather", "owner", &line("07:00\t12:00\t"), 400),
+            (
+                "/daily-reports/set-weather",
+                "viewer",
+                &line("07:00\t12:00\tclear"),
+                403,
+            ),
+            ("/daily-reports/set-weather", "other", &line("07:00\t12:00\tclear"), 404),
+            ("/daily-reports/weather", "other", &id, 404),
+        ],
+    );
+    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/approve", "owner", &id));
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
+    assert_eq!(post("/daily-reports/set-weather", "owner", &line("")).status, 400);
+    assert_eq!(host.store().weather.len(), 2);
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
+    assert_eq!(host.store().trail.audits, 4);
+    assert_eq!(host.store().trail.events.len(), 4);
+}
+
+#[test]
+fn a_report_raises_issues_in_order_and_replaces_them_on_each_save() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+
+    let set = |lines: &str| post("/daily-reports/set-issues", "member", &format!("{id}\n{lines}"));
+    assert_eq!(ok(set("Gate locked\nNo access to the roof")), id);
+    assert_eq!(ok(set("No access to the roof\n\nScaffold missing")), id);
+    assert_eq!(
+        ok(post("/daily-reports/issues", "viewer", &id)),
+        concat!(
+            r#"[{"id":"1","body":"No access to the roof","ext":{}},"#,
+            r#"{"id":"2","body":"Scaffold missing","ext":{}}]"#
+        )
+    );
+    refused(
+        post,
+        &[
+            ("/daily-reports/set-issues", "viewer", &format!("{id}\nLate"), 403),
+            ("/daily-reports/set-issues", "other", &format!("{id}\nLate"), 404),
+            ("/daily-reports/issues", "other", &id, 404),
+        ],
+    );
+    ok(post("/daily-reports/void", "owner", &id));
+    assert_eq!(set("Late").status, 400);
+    assert_eq!(host.store().issues.len(), 2);
+    assert_eq!(host.store().trail.events.len(), 4);
+}
+
+#[test]
+fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let add = "/daily-reports/photo-add";
+    let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+    let photo = |task: &str, rest: &str| format!("{id}\n{task}\n{rest}");
+
+    let file = ok(post(add, "member", &photo("t1", "wall.jpg\nJPEG")));
+    assert_eq!(
+        host.files.0.lock().unwrap().get(&format!("o1/{file}")).cloned(),
+        Some(b"JPEG".to_vec())
+    );
+    assert_eq!(
+        ok(post("/daily-reports/photos", "viewer", &id)),
+        format!(r#"[{{"id":"{file}","task_id":"t1","name":"wall.jpg","size":4,"ext":{{}}}}]"#)
+    );
+    assert_eq!(host.store().files[0][2], text(&format!("daily_reports/{id}")));
+
+    refused(
+        post,
+        &[
+            (add, "owner", &photo("t9", "x.jpg\nJPEG"), 400),
+            (add, "owner", &photo("t7", "x.jpg\nJPEG"), 404),
+            (add, "owner", &photo("t1", "x.jpg"), 400),
+            (add, "owner", &photo("t1", "\nJPEG"), 400),
+            (add, "viewer", &photo("t1", "x.jpg\nJPEG"), 403),
+            (add, "other", &photo("t1", "x.jpg\nJPEG"), 404),
+            ("/daily-reports/photos", "other", &id, 404),
+        ],
+    );
+    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/approve", "owner", &id));
+    assert_eq!(post(add, "owner", &photo("t1", "late.jpg\nJPEG")).status, 400);
+    assert_eq!(host.store().photos.len(), 1);
+    assert_eq!(host.files.0.lock().unwrap().len(), 1);
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
+    assert_eq!(host.store().trail.events.len(), 4);
 }

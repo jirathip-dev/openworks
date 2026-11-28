@@ -52,3 +52,33 @@ pub const BY_DAY: &str = "select r.report_id, r.day, h.kind_key, cast(sum(h.hour
 /// Sums the hundredths of an hour reported on a task.
 pub const REPORTED: &str =
     "select cast(coalesce(sum(hours), 0) as bigint) from works.report_hours where org_id = $1 and task_id = $2";
+
+/// Lists a report's weather intervals by start: start, end and condition.
+pub const WEATHER: &str =
+    "select starts, ends, condition from works.report_weather where org_id = $1 and report_id = $2 order by starts";
+
+/// Removes every weather interval of a report.
+pub const CLEAR_WEATHER: &str = "delete from works.report_weather where org_id = $1 and report_id = $2";
+
+/// Adds a report's weather interval: start, end and condition.
+pub const ADD_WEATHER: &str =
+    "insert into works.report_weather (org_id, report_id, starts, ends, condition) values ($1, $2, $3, $4, $5)";
+
+/// Lists the issues a report raised in order: line and body.
+pub const ISSUES: &str = "select cast(line as text), body from works.report_issues where org_id = $1 and report_id = $2 order by line";
+
+/// Removes every issue a report raised.
+pub const CLEAR_ISSUES: &str = "delete from works.report_issues where org_id = $1 and report_id = $2";
+
+/// Adds an issue a report raised, by line.
+pub const ADD_ISSUE: &str = "insert into works.report_issues (org_id, report_id, line, body) values ($1, $2, $3, $4)";
+
+/// Counts the issues raised by a job's reports not voided on the days from `$3` to `$4`.
+pub const RAISED: &str = "select cast(count(*) as bigint) from works.daily_reports r join works.report_issues i on i.org_id = r.org_id and i.report_id = r.report_id where r.org_id = $1 and r.job_id = $2 and r.day between $3 and $4 and r.status <> 'voided'";
+
+/// Lists a report's photos: file, task, name and size.
+pub const PHOTOS: &str = "select p.attachment_id, p.task_id, a.name, a.size from works.report_photos p join works.attachments a on a.org_id = p.org_id and a.attachment_id = p.attachment_id where p.org_id = $1 and p.report_id = $2 order by a.at, p.attachment_id";
+
+/// Records a stored file as a report's photo of a task.
+pub const ADD_PHOTO: &str =
+    "insert into works.report_photos (org_id, attachment_id, report_id, task_id) values ($1, $2, $3, $4)";

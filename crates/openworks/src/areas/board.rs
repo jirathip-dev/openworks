@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use openworks_core::{Declaration, Fail, Mount, Reach, Readiness, Record, Row, Tx, Value, Who, Window, Word};
 use openworks_db::equipment::NEEDS;
 use openworks_db::jobs::BOARD as BOARD_SQL;
+use openworks_db::reports::RAISED;
 use openworks_db::seats::{BOOKED, LIST as SEATS};
 use openworks_db::tasks::LIST as TASKS;
 
@@ -10,12 +11,12 @@ use crate::clients::{lines, org};
 use crate::jobs::{FIELDS, date, window};
 use crate::projects::{plain, reaching, record, text};
 
-/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs, issues and whether they are ready.
+/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs, issues (with those its reports raised on those days) and whether they are ready.
 pub const BOARD: Declaration = openworks_core::list!(
     "board",
     needs: Read,
     record: "jobs",
-    queries: [BOARD_SQL, TASKS, SEATS, BOOKED, NEEDS],
+    queries: [BOARD_SQL, TASKS, SEATS, BOOKED, NEEDS, RAISED],
     board,
 );
 
@@ -32,6 +33,7 @@ fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
             let id = row.first().cloned().unwrap_or(Value::Null);
             let tasks = tx.run(TASKS, &[org(who), id.clone()])?;
             let seats = tx.run(SEATS, &[org(who), id.clone()])?;
+            let raised = tx.run(RAISED, &[org(who), id.clone(), text(&first), text(&last)])?;
             let filled = seats.iter().filter(|seat| at(seat, 3) != Value::Null).count();
             let readiness = Readiness {
                 tasks: tasks.iter().filter(|task| at(task, 11) == Value::Null).count(),
@@ -41,6 +43,10 @@ fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
                     .filter(|need| at(need, 1) == id && meets(need, days))
                     .count(),
                 clashes: clashes(&booked, &id),
+                reported: match raised.first().and_then(|row| row.first()) {
+                    Some(Value::Int(n)) => usize::try_from(*n).unwrap_or(0),
+                    _ => 0,
+                },
             };
             board_row(row, filled, readiness)
         })

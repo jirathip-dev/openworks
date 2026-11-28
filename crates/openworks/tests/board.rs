@@ -5,7 +5,7 @@ mod table;
 use memory::{ok, send};
 use openworks::Openworks;
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{equipment, jobs, seats, tasks};
+use openworks_db::{equipment, jobs, reports, seats, tasks};
 use table::{Trail, select, text};
 
 #[derive(Clone)]
@@ -15,6 +15,7 @@ struct Store {
     seats: Vec<Row>,
     days: Vec<Row>,
     needs: Vec<Row>,
+    raised: Vec<Row>,
     trail: Trail,
 }
 
@@ -71,6 +72,7 @@ impl Default for Store {
                 row(&["o1", "n2", "j1", "-", "lift", "2026-01-20", "2026-01-21", "-"]),
                 row(&["o1", "n3", "j1", "-", "lift", "2026-01-06", "2026-01-06", "b1"]),
             ],
+            raised: vec![row(&["o1", "j1", "2026-01-08"]), row(&["o1", "j1", "2026-01-08"])],
             trail: Trail::default(),
         }
     }
@@ -103,6 +105,13 @@ impl Tx for Store {
                 .into_iter()
                 .map(|need| need[..6].to_vec())
                 .collect(),
+            reports::RAISED => {
+                let on_days = self
+                    .raised
+                    .iter()
+                    .filter(|issue| issue[..2] == p[..2] && between(&issue[2], &p[2], &p[3]));
+                vec![vec![Value::Int(i64::try_from(on_days.count()).unwrap())]]
+            }
             _ => Vec::new(),
         })
     }
@@ -121,7 +130,9 @@ fn the_board_counts_each_job_s_tasks_and_crew_and_computes_its_clashes_issues_an
     assert_eq!(rows.len(), 2, "{week}");
     assert!(rows[0].starts_with(r#""j1""#), "{week}");
     assert!(
-        rows[0].ends_with(r#","tasks":1,"crew":2,"open_seats":0,"clashes":1,"issues":"clash","ready":0,"ext":{}},"#),
+        rows[0].ends_with(
+            r#","tasks":1,"crew":2,"open_seats":0,"clashes":1,"issues":"clash,reported","ready":0,"ext":{}},"#
+        ),
         "{week}"
     );
     assert!(rows[1].starts_with(r#""j2""#), "{week}");
