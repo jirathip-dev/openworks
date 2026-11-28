@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 const KEYWORDS: [&str; 5] = ["org_id", "primary", "foreign", "unique", "check"];
 
 fn migrated() -> Vec<(String, Vec<String>)> {

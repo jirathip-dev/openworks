@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 use std::cell::{Cell, RefCell};
 
 use openworks::{Caller, Files, Host, Openworks, Request, Response, Via};
