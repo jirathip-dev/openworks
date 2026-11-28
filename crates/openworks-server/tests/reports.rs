@@ -40,13 +40,17 @@ fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_le
     let store = Store::connect(&url, files).unwrap();
     store.migrate().unwrap();
     let org = text(&(&store).id().0);
+    let (summed, ran) = seed_and_run(&store, &org);
+    assert_ran(&summed, &ran);
+}
 
+fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
     let mut summed = Vec::new();
     let mut ran: Vec<Vec<Row>> = Vec::new();
-    (&store)
+    store
         .transact(&mut |tx| {
             for statement in SEED {
-                tx.run(statement, std::slice::from_ref(&org))?;
+                tx.run(statement, std::slice::from_ref(org))?;
             }
             summed = tx.run(reports::BY_DAY, &[org.clone(), text("j1")])?;
             let report = |id: &str| [org.clone(), text(id)];
@@ -79,7 +83,10 @@ fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_le
             Ok(())
         })
         .unwrap();
+    (summed, ran)
+}
 
+fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
     let row = |id: &str, day: &str, kind: &str, hours: i64| -> Row {
         vec![text(id), text(day), text(kind), Value::Int(hours)]
     };

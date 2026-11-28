@@ -114,27 +114,8 @@ impl Store {
                 self.reports.retain(|r| r[..2] != p[..2] || r[5] != text("draft"));
                 found.into_iter().map(|r| vec![r[0].clone()]).collect()
             }
-            reports::PRINTED_HOURS => {
-                let mut rows: Vec<(String, i64, i64, Row)> = of(&self.hours, p)
-                    .into_iter()
-                    .map(|h| {
-                        let (task, sort) = task_named(&h[1]);
-                        let kind = self.kinds.iter().find(|k| k[0] == p[0] && k[1] == h[2]).unwrap();
-                        let worker = name_of(&h[0]);
-                        let row = vec![text(&worker), text(task), kind[2].clone(), h[3].clone()];
-                        (worker, sort, int(&kind[3]), row)
-                    })
-                    .collect();
-                rows.sort_by_key(|(worker, task, kind, _)| (worker.clone(), *task, *kind));
-                rows.into_iter().map(|(.., row)| row).collect()
-            }
-            reports::PRINTED_PROGRESS => {
-                let mut rows = of(&self.progress, p);
-                rows.sort_by_key(|g| task_named(&g[0]).1);
-                rows.into_iter()
-                    .map(|g| vec![text(task_named(&g[0]).0), g[1].clone()])
-                    .collect()
-            }
+            reports::PRINTED_HOURS => self.printed_hours(p),
+            reports::PRINTED_PROGRESS => self.printed_progress(p),
             reports::HOURS => {
                 let mut rows = of(&self.hours, p);
                 rows.sort_by_key(|h| (plain(&h[1]), plain(&h[2]), plain(&h[3])));
@@ -155,6 +136,29 @@ impl Store {
             }
             _ => self.detail_rows(sql, p),
         }
+    }
+
+    fn printed_hours(&self, p: &[Value]) -> Vec<Row> {
+        let mut rows: Vec<(String, i64, i64, Row)> = of(&self.hours, p)
+            .into_iter()
+            .map(|h| {
+                let (task, sort) = task_named(&h[1]);
+                let kind = self.kinds.iter().find(|k| k[0] == p[0] && k[1] == h[2]).unwrap();
+                let worker = name_of(&h[0]);
+                let row = vec![text(&worker), text(task), kind[2].clone(), h[3].clone()];
+                (worker, sort, int(&kind[3]), row)
+            })
+            .collect();
+        rows.sort_by_key(|(worker, task, kind, _)| (worker.clone(), *task, *kind));
+        rows.into_iter().map(|(.., row)| row).collect()
+    }
+
+    fn printed_progress(&self, p: &[Value]) -> Vec<Row> {
+        let mut rows = of(&self.progress, p);
+        rows.sort_by_key(|g| task_named(&g[0]).1);
+        rows.into_iter()
+            .map(|g| vec![text(task_named(&g[0]).0), g[1].clone()])
+            .collect()
     }
 
     fn detail_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
