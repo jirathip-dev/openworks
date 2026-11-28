@@ -1,9 +1,7 @@
 use std::io::Write as _;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use openworks::{Caller, Host, Offer, Openworks, Refused, Request, Via};
 use openworks_core::{Fail, Id, Role, Tx, Value};
@@ -50,28 +48,16 @@ impl<'a> Server<'a> {
 
     /// Answers requests on `listener` one at a time, running due work every `every`.
     pub fn serve(&self, listener: TcpListener, every: Duration) {
-        let (send, streams) = mpsc::channel::<TcpStream>();
-        thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if send.send(stream).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut due = Instant::now();
-        loop {
-            match streams.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(stream) => self.reply(&stream),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            if Instant::now() >= due {
+        http::serve(
+            listener,
+            every,
+            |stream| self.reply(stream),
+            || {
                 if let Err(fail) = self.openworks.run_due(self.store.now()) {
                     log(&format!("due work: {fail}"));
                 }
-                due = Instant::now() + every;
-            }
-        }
+            },
+        );
     }
 
     /// Answers one request.

@@ -1,4 +1,8 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const HEAD_LIMIT: u64 = 64 * 1024;
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -129,5 +133,29 @@ fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
+    }
+}
+
+/// Hands each connection on `listener` to `reply` one at a time, running `due` at once and then every `every`.
+pub fn serve(listener: TcpListener, every: Duration, reply: impl Fn(&TcpStream), due: impl Fn()) {
+    let (send, streams) = mpsc::channel::<TcpStream>();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if send.send(stream).is_err() {
+                break;
+            }
+        }
+    });
+    let mut next = Instant::now();
+    loop {
+        match streams.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            Ok(stream) => reply(&stream),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if Instant::now() >= next {
+            due();
+            next = Instant::now() + every;
+        }
     }
 }
