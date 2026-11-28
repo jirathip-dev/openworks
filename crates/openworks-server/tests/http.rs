@@ -9,13 +9,46 @@
 use std::io::Read as _;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use openworks_server::http::{self, Answer};
+use openworks_server::http::{self, Answer, Clock};
 
-fn served(every: Duration, due: impl Fn() + Send + 'static) -> (SocketAddr, Arc<AtomicUsize>) {
+#[derive(Clone)]
+struct Fake {
+    passed: Arc<Mutex<Duration>>,
+    quiet_waits: Arc<Mutex<usize>>,
+}
+
+impl Fake {
+    fn new(quiet_waits: usize) -> Self {
+        Self {
+            passed: Arc::default(),
+            quiet_waits: Arc::new(Mutex::new(quiet_waits)),
+        }
+    }
+}
+
+impl Clock for Fake {
+    fn now(&self) -> Duration {
+        *self.passed.lock().unwrap()
+    }
+
+    fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError> {
+        let mut left = self.quiet_waits.lock().unwrap();
+        if *left > 0 {
+            *left -= 1;
+            *self.passed.lock().unwrap() += timeout;
+            return Err(RecvTimeoutError::Timeout);
+        }
+        drop(left);
+        streams.recv().map_err(|_| RecvTimeoutError::Disconnected)
+    }
+}
+
+fn served(every: Duration, clock: Fake, due: impl Fn() + Send + 'static) -> (SocketAddr, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let runs = Arc::new(AtomicUsize::new(0));
@@ -24,6 +57,7 @@ fn served(every: Duration, due: impl Fn() + Send + 'static) -> (SocketAddr, Arc<
         http::serve(
             listener,
             every,
+            &clock,
             |stream| http::write(stream, &Answer::text(200, &counted.load(Ordering::SeqCst).to_string())).unwrap(),
             || {
                 counted.fetch_add(1, Ordering::SeqCst);
@@ -78,7 +112,7 @@ fn an_answer_is_written_with_its_status_type_and_length() {
 
 #[test]
 fn due_work_runs_once_at_start_and_not_again_per_request_before_it_is_due() {
-    let (address, runs) = served(Duration::from_secs(3600), || {});
+    let (address, runs) = served(Duration::from_secs(3600), Fake::new(0), || {});
 
     let answers: Vec<String> = (0..3).map(|_| get(address)).collect();
 
@@ -88,10 +122,13 @@ fn due_work_runs_once_at_start_and_not_again_per_request_before_it_is_due() {
 
 #[test]
 fn due_work_runs_again_every_interval_while_no_request_comes() {
+    let every = Duration::from_secs(3600);
+    let clock = Fake::new(3);
     let (tell, told) = mpsc::channel();
-    served(Duration::from_millis(1), move || tell.send(()).unwrap_or_default());
+    let read = clock.clone();
+    served(every, clock, move || tell.send(read.now()).unwrap_or_default());
 
-    for _ in 0..3 {
-        told.recv_timeout(Duration::from_secs(10)).unwrap();
-    }
+    let ran: Vec<Duration> = (0..3).map(|_| told.recv().unwrap()).collect();
+
+    assert_eq!(ran, [Duration::ZERO, every, every * 2]);
 }
