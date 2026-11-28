@@ -20,7 +20,8 @@ use serde_json::{Value as Json, json};
 
 const AUDITS: &str = "select count(*) from works.audit where org_id = $1";
 const EVENTS: &str = "select count(*) from works.events where org_id = $1";
-const AGE: &str = "update server.tokens set created_at = created_at - $1 where org_id = $2";
+const AGE: &str = "update server.tokens set created_at = created_at - $1 \
+    where token_hash = encode(sha256(convert_to($2, 'UTF8')), 'hex') returning token_hash";
 const DAYS_30_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 fn ask(server: &Server, method: &str, path: &str, token: &str, body: &str) -> Answer {
@@ -58,20 +59,22 @@ fn trail(store: &Store, org: &Id) -> (Value, Value) {
     counts
 }
 
-fn age(store: &Store, org: &Id, by_ms: i64) {
+fn age(store: &Store, token: &str, by_ms: i64) {
+    let mut aged = Vec::new();
     (&store)
         .transact(&mut |tx| {
-            tx.run(AGE, &[Value::Int(by_ms), Value::Text(org.0.clone())])?;
+            aged = tx.run(AGE, &[Value::Int(by_ms), Value::Text(token.to_owned())])?;
             Ok(())
         })
         .unwrap();
+    assert_eq!(aged.len(), 1, "age shifts exactly the one token");
 }
 
-fn person_token_expires_by_the_store_clock(store: &Store, org: &Id, person: &str) {
+fn person_token_expires_by_the_store_clock(store: &Store, person: &str) {
     assert!((&store).who(person).is_some());
-    age(store, org, DAYS_30_MS - 60_000);
+    age(store, person, DAYS_30_MS - 60_000);
     assert!((&store).who(person).is_some());
-    age(store, org, 60_000);
+    age(store, person, 60_000);
     assert!((&store).who(person).is_none());
 }
 
@@ -187,5 +190,5 @@ fn a_person_signs_in_and_confirms_what_their_assistant_proposed() {
 
     assert_eq!(ask(&server, "POST", "/auth/sign-out", &assistant, "").status, 200);
     assert_eq!(ask(&server, "POST", "/orgs/list", &assistant, "").status, 401);
-    person_token_expires_by_the_store_clock(&store, &org, &person);
+    person_token_expires_by_the_store_clock(&store, &person);
 }
