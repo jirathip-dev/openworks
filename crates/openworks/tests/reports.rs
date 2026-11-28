@@ -95,6 +95,17 @@ impl Store {
                 self.hours.push(p.to_vec());
                 Vec::new()
             }
+            reports::BY_DAY => self.by_day(p),
+            reports::REPORTED => {
+                let on_task = self.hours.iter().filter(|h| h[0] == p[0] && h[3] == p[1]);
+                vec![vec![Value::Int(on_task.map(|h| int(&h[5])).sum())]]
+            }
+            _ => self.detail_rows(sql, p),
+        }
+    }
+
+    fn detail_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
+        match sql {
             reports::PROGRESS => of(&self.progress, p),
             reports::CLEAR_PROGRESS => {
                 self.progress.retain(|g| g[..2] != p[..2]);
@@ -139,11 +150,6 @@ impl Store {
             attachments::ADD => {
                 self.files.push(p.to_vec());
                 Vec::new()
-            }
-            reports::BY_DAY => self.by_day(p),
-            reports::REPORTED => {
-                let on_task = self.hours.iter().filter(|h| h[0] == p[0] && h[3] == p[1]);
-                vec![vec![Value::Int(on_task.map(|h| int(&h[5])).sum())]]
             }
             _ => Vec::new(),
         }
@@ -521,13 +527,11 @@ fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content(
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let add = "/daily-reports/photo-add";
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+    let photo = |task: &str, rest: &str| format!("{id}\n{task}\n{rest}");
 
-    let file = ok(post(
-        "/daily-reports/photo-add",
-        "member",
-        &format!("{id}\nt1\nwall.jpg\nJPEG"),
-    ));
+    let file = ok(post(add, "member", &photo("t1", "wall.jpg\nJPEG")));
     assert_eq!(
         host.files.0.lock().unwrap().get(&format!("o1/{file}")).cloned(),
         Some(b"JPEG".to_vec())
@@ -541,45 +545,17 @@ fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content(
     refused(
         post,
         &[
-            (
-                "/daily-reports/photo-add",
-                "owner",
-                &format!("{id}\nt9\nx.jpg\nJPEG"),
-                400,
-            ),
-            (
-                "/daily-reports/photo-add",
-                "owner",
-                &format!("{id}\nt7\nx.jpg\nJPEG"),
-                404,
-            ),
-            ("/daily-reports/photo-add", "owner", &format!("{id}\nt1\nx.jpg"), 400),
-            ("/daily-reports/photo-add", "owner", &format!("{id}\nt1\n\nJPEG"), 400),
-            (
-                "/daily-reports/photo-add",
-                "viewer",
-                &format!("{id}\nt1\nx.jpg\nJPEG"),
-                403,
-            ),
-            (
-                "/daily-reports/photo-add",
-                "other",
-                &format!("{id}\nt1\nx.jpg\nJPEG"),
-                404,
-            ),
+            (add, "owner", &photo("t9", "x.jpg\nJPEG"), 400),
+            (add, "owner", &photo("t7", "x.jpg\nJPEG"), 404),
+            (add, "owner", &photo("t1", "x.jpg"), 400),
+            (add, "owner", &photo("t1", "\nJPEG"), 400),
+            (add, "viewer", &photo("t1", "x.jpg\nJPEG"), 403),
+            (add, "other", &photo("t1", "x.jpg\nJPEG"), 404),
             ("/daily-reports/photos", "other", &id, 404),
         ],
     );
     status(&host, &id, "approved");
-    assert_eq!(
-        post(
-            "/daily-reports/photo-add",
-            "owner",
-            &format!("{id}\nt1\nlate.jpg\nJPEG")
-        )
-        .status,
-        400
-    );
+    assert_eq!(post(add, "owner", &photo("t1", "late.jpg\nJPEG")).status, 400);
     assert_eq!(host.store().photos.len(), 1);
     assert_eq!(host.files.0.lock().unwrap().len(), 1);
     assert_eq!(host.store().reports[0][6], Value::Int(2));
