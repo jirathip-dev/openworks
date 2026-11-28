@@ -9,12 +9,14 @@
 mod memory;
 #[expect(dead_code, reason = "the board changes no row")]
 mod table;
+mod window;
 
 use memory::{ok, send};
 use openworks::Openworks;
 use openworks_core::{Fail, Row, Tx, Value};
 use openworks_db::{equipment, jobs, reports, seats, tasks};
 use table::{Trail, select, text};
+use window::{booked, in_window};
 
 #[derive(Clone)]
 struct Store {
@@ -92,23 +94,12 @@ impl Tx for Store {
             return Ok(rows);
         }
         Ok(match sql {
-            jobs::BOARD => select(&self.jobs, |job| {
-                job[0] == p[0] && key(&job[8]) <= key(&p[2]) && key(&job[9]) >= key(&p[1])
-            }),
+            jobs::BOARD => select(&self.jobs, |job| in_window(job, p)),
             tasks::LIST => select(&self.tasks, |task| task[0] == p[0] && task[2] == p[1]),
             seats::LIST => select(&self.seats, |seat| seat[0] == p[0] && seat[2] == p[1]),
-            seats::BOOKED => self
-                .days
-                .iter()
-                .filter(|day| day[0] == p[0] && between(&day[2], &p[1], &p[2]))
-                .filter_map(|day| {
-                    self.seats
-                        .iter()
-                        .find(|seat| seat[..2] == day[..2])
-                        .map(|seat| (day, seat))
-                })
-                .map(|(day, seat)| vec![seat[1].clone(), seat[2].clone(), seat[4].clone(), day[2].clone()])
-                .collect(),
+            seats::BOOKED => booked(&self.days, &self.seats, |day, _| {
+                day[0] == p[0] && between(&day[2], &p[1], &p[2])
+            }),
             equipment::NEEDS => select(&self.needs, |need| need[0] == p[0] && need[7] == Value::Null)
                 .into_iter()
                 .map(|need| need[..6].to_vec())
