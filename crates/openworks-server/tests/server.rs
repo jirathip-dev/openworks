@@ -7,11 +7,13 @@ use issuer_double::{CLIENT, claims, signed, start};
 use openworks::Host;
 use openworks_core::{Id, Value};
 use openworks_server::http::{Answer, Asked};
-use openworks_server::{Issuer, Server, Store};
+use openworks_server::{Gate, Issuer, Own, Server, Store};
 use serde_json::{Value as Json, json};
 
 const AUDITS: &str = "select count(*) from works.audit where org_id = $1";
 const EVENTS: &str = "select count(*) from works.events where org_id = $1";
+const AGE: &str = "update server.tokens set created_at = created_at - $1 where org_id = $2";
+const DAYS_30_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 fn ask(server: &Server, method: &str, path: &str, token: &str, body: &str) -> Answer {
     server.answer(&Asked {
@@ -46,6 +48,23 @@ fn trail(store: &Store, org: &Id) -> (Value, Value) {
         })
         .unwrap();
     counts
+}
+
+fn age(store: &Store, org: &Id, by_ms: i64) {
+    (&store)
+        .transact(&mut |tx| {
+            tx.run(AGE, &[Value::Int(by_ms), Value::Text(org.0.clone())])?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn person_token_expires_by_the_store_clock(store: &Store, org: &Id, person: &str) {
+    assert!((&store).who(person).is_some());
+    age(store, org, DAYS_30_MS - 60_000);
+    assert!((&store).who(person).is_some());
+    age(store, org, 60_000);
+    assert!((&store).who(person).is_none());
 }
 
 fn more(before: &(Value, Value), by: i64) -> (Value, Value) {
@@ -84,6 +103,26 @@ fn mint_assistant(server: &Server, person: &str) -> String {
     assert_eq!(ask(server, "POST", "/orgs/rename", &assistant, "Taken").status, 403);
     assert_eq!(ask(server, "POST", "/orgs/list", &assistant, "").status, 200);
     assistant
+}
+
+fn every_own_route_holds_its_gate(server: &Server, assistant: &str) {
+    for own in Own::ALL {
+        let (method, path) = own.route();
+        let asked = if path.ends_with('/') {
+            format!("{path}p1/confirm")
+        } else {
+            path.to_owned()
+        };
+        let anonymous = ask(server, method, &asked, "nobody", "").status;
+        match own.gate() {
+            Gate::Anyone => assert_ne!(anonymous, 401, "{own:?}"),
+            Gate::Signed => assert_eq!(anonymous, 401, "{own:?}"),
+            Gate::Person => {
+                let by_assistant = ask(server, method, &asked, assistant, "").status;
+                assert_eq!((anonymous, by_assistant), (401, 403), "{own:?}");
+            }
+        }
+    }
 }
 
 fn propose_and_settle(server: &Server, store: &Store, org: &Id, person: &str, assistant: &str) {
@@ -135,8 +174,10 @@ fn a_person_signs_in_and_confirms_what_their_assistant_proposed() {
 
     let person = sign_in(&server, &store, &org, &issuer_url);
     let assistant = mint_assistant(&server, &person);
+    every_own_route_holds_its_gate(&server, &assistant);
     propose_and_settle(&server, &store, &org, &person, &assistant);
 
     assert_eq!(ask(&server, "POST", "/auth/sign-out", &assistant, "").status, 200);
     assert_eq!(ask(&server, "POST", "/orgs/list", &assistant, "").status, 401);
+    person_token_expires_by_the_store_clock(&store, &org, &person);
 }

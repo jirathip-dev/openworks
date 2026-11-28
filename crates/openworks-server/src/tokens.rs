@@ -11,6 +11,8 @@ const LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SAVE: &str =
     "insert into server.tokens (token_hash, org_id, person_id, email, via, created_at) values ($1, $2, $3, $4, $5, $6)";
 
+const SWEEP: &str = "delete from server.tokens where created_at <= $1";
+
 const DROP: &str = "delete from server.tokens where token_hash = $1 and org_id = $2 returning org_id";
 
 pub(crate) fn find(tx: &mut dyn Tx, token: &str, now: i64) -> Result<Option<Caller>, Fail> {
@@ -39,6 +41,7 @@ pub(crate) fn find(tx: &mut dyn Tx, token: &str, now: i64) -> Result<Option<Call
 }
 
 pub(crate) fn issue(tx: &mut dyn Tx, caller: &Caller, at: i64) -> Result<String, Fail> {
+    tx.run(SWEEP, &[Value::Int(at - LIFETIME_MS)])?;
     let token = hex(&random::<32>()?);
     tx.run(
         SAVE,
@@ -68,7 +71,7 @@ mod tests {
     use openworks::{Caller, Via};
     use openworks_core::{Fail, Id, Row, Tx, Value};
 
-    use super::{FIND, LIFETIME_MS, SAVE, find, issue};
+    use super::{FIND, LIFETIME_MS, SAVE, SWEEP, find, issue};
 
     #[derive(Default)]
     struct Memory(Vec<Row>);
@@ -87,19 +90,44 @@ mod tests {
                     .filter(|(hash, _)| params.first() == Some(*hash))
                     .map(|(_, rest)| rest.to_vec())
                     .collect(),
+                SWEEP => {
+                    self.0.retain(|row| match (row.last(), params.first()) {
+                        (Some(Value::Int(created_at)), Some(Value::Int(cutoff))) => created_at > cutoff,
+                        _ => true,
+                    });
+                    Vec::new()
+                }
                 _ => Vec::new(),
             })
         }
     }
 
-    #[test]
-    fn a_token_stops_working_once_its_lifetime_has_passed() -> Result<(), Fail> {
-        let caller = Caller {
+    fn owner() -> Caller {
+        Caller {
             person: Id("p".to_owned()),
             email: "owner@o.test".to_owned(),
             org: Id("o".to_owned()),
             via: Via::Person,
-        };
+        }
+    }
+
+    #[test]
+    fn issuing_a_token_deletes_the_rows_of_expired_ones() -> Result<(), Fail> {
+        let mut tx = Memory::default();
+        let at = 1_000;
+        let old = issue(&mut tx, &owner(), at)?;
+        let kept = issue(&mut tx, &owner(), at + 1)?;
+        let fresh = issue(&mut tx, &owner(), at + LIFETIME_MS)?;
+        assert_eq!(tx.0.len(), 2);
+        assert!(find(&mut tx, &old, at + LIFETIME_MS)?.is_none());
+        assert!(find(&mut tx, &kept, at + LIFETIME_MS)?.is_some());
+        assert!(find(&mut tx, &fresh, at + LIFETIME_MS)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_token_stops_working_once_its_lifetime_has_passed() -> Result<(), Fail> {
+        let caller = owner();
         let mut tx = Memory::default();
         let at = 1_000;
         let token = issue(&mut tx, &caller, at)?;

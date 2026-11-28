@@ -82,6 +82,14 @@ impl Store {
                 |r| r[..2] == p[..2],
                 |r| r[6] = Value::Int(int(&r[6]) + 1),
             ),
+            reports::MOVE => change(
+                &mut self.reports,
+                |r| r[..2] == p[..2] && r[5] == p[3],
+                |r| {
+                    r[5] = p[2].clone();
+                    r[6] = Value::Int(int(&r[6]) + 1);
+                },
+            ),
             reports::HOURS => {
                 let mut rows = of(&self.hours, p);
                 rows.sort_by_key(|h| (plain(&h[1]), plain(&h[2]), plain(&h[3])));
@@ -197,8 +205,12 @@ impl Tx for Store {
 type TestHost = memory::TestHost<Store>;
 
 fn report(id: &str, day: &str, number: u8, version: u8) -> String {
+    listed(id, day, number, "draft", version)
+}
+
+fn listed(id: &str, day: &str, number: u8, status: &str, version: u8) -> String {
     format!(
-        r#"{{"id":"{id}","job_id":"j1","day":"{day}","number":"R-2023-{number}","status":"draft","version":{version},"ext":{{}}}}"#
+        r#"{{"id":"{id}","job_id":"j1","day":"{day}","number":"R-2023-{number}","status":"{status}","version":{version},"ext":{{}}}}"#
     )
 }
 
@@ -219,12 +231,6 @@ fn reported(post: impl Fn(&str, &str, &str) -> Response) -> String {
     let hours = format!("{id}\nada\tt1\tregular\t800");
     ok(post("/daily-reports/set-hours", "owner", &hours));
     id
-}
-
-fn status(host: &TestHost, id: &str, status: &str) {
-    let mut store = host.store();
-    let row = store.reports.iter_mut().find(|r| r[1] == text(id)).unwrap();
-    row[5] = text(status);
 }
 
 #[test]
@@ -341,7 +347,8 @@ fn hours_name_a_known_worker_a_task_of_the_job_a_kind_and_more_than_none() {
     );
     assert_eq!(post("/daily-reports/hours", "other", &id).status, 404);
 
-    status(&host, &id, "approved");
+    ok(post("/daily-reports/submit", "member", &id));
+    ok(post("/daily-reports/approve", "manager", &id));
     let approved = post(
         "/daily-reports/set-hours",
         "owner",
@@ -353,7 +360,7 @@ fn hours_name_a_known_worker_a_task_of_the_job_a_kind_and_more_than_none() {
     );
     assert_eq!(host.store().hours.len(), 1);
     assert_eq!(host.store().hours[0][5], Value::Int(800));
-    assert_eq!(host.store().reports[0][6], Value::Int(2));
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
 }
 
 #[test]
@@ -383,13 +390,13 @@ fn a_report_declares_progress_per_task() {
             ("/daily-reports/set-progress", "viewer", &line("t1\t10"), 403),
         ],
     );
-    status(&host, &id, "voided");
+    ok(post("/daily-reports/void", "owner", &id));
     assert_eq!(
         post("/daily-reports/set-progress", "owner", &line("t1\t60")).status,
         400
     );
     assert_eq!(host.store().progress.len(), 1);
-    assert_eq!(host.store().reports[0][6], Value::Int(3));
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
 }
 
 #[test]
@@ -411,7 +418,7 @@ fn a_job_s_hours_add_up_by_day_and_kind_without_voided_reports() {
         ok(post("/daily-reports/set-hours", "owner", &format!("{id}\n{hours}")));
         ids.push(id);
     }
-    status(&host, &ids[2], "voided");
+    ok(post("/daily-reports/void", "manager", &ids[2]));
 
     let row = |id: &str, day: &str, kind: &str, hours: u16| {
         format!(r#"{{"id":"{id}","day":"{day}","kind":"{kind}","hours":{hours},"ext":{{}}}}"#)
@@ -424,6 +431,56 @@ fn a_job_s_hours_add_up_by_day_and_kind_without_voided_reports() {
     let summed = ok(post("/daily-reports/hours-by-day", "viewer", "j1"));
     assert_eq!(summed, format!("[{}]", expected.join(",")));
     assert_eq!(post("/daily-reports/hours-by-day", "other", "j1").status, 404);
+}
+
+#[test]
+fn a_report_is_submitted_then_approved_and_any_but_a_voided_one_can_be_voided() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+    let other = ok(post("/daily-reports/save", "owner", "j1\n2026-01-06"));
+
+    refused(
+        post,
+        &[
+            ("/daily-reports/approve", "owner", &id, 400),
+            ("/daily-reports/submit", "viewer", &id, 403),
+            ("/daily-reports/submit", "other", &id, 404),
+            ("/daily-reports/submit", "owner", "nothing", 404),
+        ],
+    );
+    assert_eq!(ok(post("/daily-reports/submit", "member", &id)), id);
+    refused(
+        post,
+        &[
+            ("/daily-reports/submit", "owner", &id, 400),
+            ("/daily-reports/approve", "member", &id, 403),
+        ],
+    );
+    assert_eq!(ok(post("/daily-reports/approve", "manager", &id)), id);
+    assert_eq!(
+        post("/daily-reports/submit", "owner", &id).body,
+        format!("invalid: report {id} is approved and cannot be submitted")
+    );
+    refused(post, &[("/daily-reports/void", "member", &id, 403)]);
+    assert_eq!(ok(post("/daily-reports/void", "owner", &id)), id);
+    assert_eq!(ok(post("/daily-reports/void", "owner", &other)), other);
+    refused(
+        post,
+        &[
+            ("/daily-reports/void", "owner", &id, 400),
+            ("/daily-reports/submit", "owner", &other, 400),
+            ("/daily-reports/approve", "owner", &other, 400),
+        ],
+    );
+
+    let expected = format!(
+        "[{},{}]",
+        listed(&id, "2026-01-05", 1, "voided", 4),
+        listed(&other, "2026-01-06", 2, "voided", 2)
+    );
+    assert_eq!(ok(post("/daily-reports/list", "viewer", "j1")), expected);
 }
 
 #[test]
@@ -483,12 +540,14 @@ fn a_report_holds_weather_intervals_that_do_not_overlap() {
             ("/daily-reports/weather", "other", &id, 404),
         ],
     );
-    status(&host, &id, "approved");
+    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/approve", "owner", &id));
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
     assert_eq!(post("/daily-reports/set-weather", "owner", &line("")).status, 400);
     assert_eq!(host.store().weather.len(), 2);
-    assert_eq!(host.store().reports[0][6], Value::Int(2));
-    assert_eq!(host.store().trail.audits, 2);
-    assert_eq!(host.store().trail.events.len(), 2);
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
+    assert_eq!(host.store().trail.audits, 4);
+    assert_eq!(host.store().trail.events.len(), 4);
 }
 
 #[test]
@@ -516,10 +575,10 @@ fn a_report_raises_issues_in_order_and_replaces_them_on_each_save() {
             ("/daily-reports/issues", "other", &id, 404),
         ],
     );
-    status(&host, &id, "voided");
+    ok(post("/daily-reports/void", "owner", &id));
     assert_eq!(set("Late").status, 400);
     assert_eq!(host.store().issues.len(), 2);
-    assert_eq!(host.store().trail.events.len(), 3);
+    assert_eq!(host.store().trail.events.len(), 4);
 }
 
 #[test]
@@ -554,10 +613,11 @@ fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content(
             ("/daily-reports/photos", "other", &id, 404),
         ],
     );
-    status(&host, &id, "approved");
+    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/approve", "owner", &id));
     assert_eq!(post(add, "owner", &photo("t1", "late.jpg\nJPEG")).status, 400);
     assert_eq!(host.store().photos.len(), 1);
     assert_eq!(host.files.0.lock().unwrap().len(), 1);
-    assert_eq!(host.store().reports[0][6], Value::Int(2));
-    assert_eq!(host.store().trail.events.len(), 2);
+    assert_eq!(host.store().reports[0][6], Value::Int(4));
+    assert_eq!(host.store().trail.events.len(), 4);
 }

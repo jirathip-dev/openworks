@@ -23,6 +23,9 @@ pub const ADD: &str = "insert into works.daily_reports (org_id, report_id, job_i
 pub const EDIT: &str =
     "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 returning report_id";
 
+/// Moves a report from a status to the next, at its next version.
+pub const MOVE: &str = "update works.daily_reports set status = $3, version = version + 1 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
+
 /// Lists a report's hours: worker, task, kind and hundredths of an hour.
 pub const HOURS: &str = "select worker_id, task_id, kind_key, hours from works.report_hours where org_id = $1 and report_id = $2 order by worker_id, task_id, kind_key";
 

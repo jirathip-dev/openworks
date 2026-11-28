@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
 use openworks_db::reports::{
     ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES, CLEAR_PROGRESS,
-    CLEAR_WEATHER, EDIT, FIND, GET, HOURS as HOURS_SQL, ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL,
+    CLEAR_WEATHER, EDIT, FIND, GET, HOURS as HOURS_SQL, ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL, MOVE,
     PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, WEATHER as WEATHER_SQL,
 };
 use openworks_db::{attachments, jobs, series, tasks, workers};
@@ -117,6 +117,18 @@ pub const PHOTO_ADD: Declaration = openworks_core::create!(
     photo_add,
 )
 .by_hand();
+
+/// Submits the draft report with the body's id; answers its id.
+pub const SUBMIT: Declaration =
+    openworks_core::write!("submit", needs: Write, queries: [GET, jobs::GET, MOVE], submit);
+
+/// Approves the submitted report with the body's id, so it no longer changes; answers its id.
+pub const APPROVE: Declaration =
+    openworks_core::write!("approve", needs: Approve, queries: [GET, jobs::GET, MOVE], approve);
+
+/// Voids the report with the body's id, leaving its hours out of the job's sums; answers its id.
+pub const VOID: Declaration =
+    openworks_core::write!("void", needs: Approve, queries: [GET, jobs::GET, MOVE], void).by_hand();
 
 const FIELDS: [&str; 5] = ["job_id", "day", "number", "status", "version"];
 
@@ -291,6 +303,27 @@ fn hours_by_day(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, F
     of_job(who, tx, body, BY_DAY, &["day", "kind", "hours"])
 }
 
+fn submit(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    moved(call, tx, Word::Write, &["draft"], "submitted")
+}
+
+fn approve(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    moved(call, tx, Word::Approve, &["submitted"], "approved")
+}
+
+fn void(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    moved(call, tx, Word::Approve, &["draft", "submitted", "approved"], "voided")
+}
+
+fn moved(call: &Call, tx: &mut dyn Tx, word: Word, from: &[&str], to: &str) -> Result<String, Fail> {
+    let id = call.body.trim();
+    let status = plain(report(call.who, tx, id, word)?.get(STATUS));
+    if !from.contains(&status.as_str()) {
+        return Err(Fail::Invalid(format!("report {id} is {status} and cannot be {to}")));
+    }
+    changed(tx.run(MOVE, &[org(call.who), text(id), text(to), text(&status)])?)
+}
+
 fn report(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
     let row = first(tx.run(GET, &[org(who), text(id)])?)?;
     job(who, tx, &plain(row.get(JOB)), word)?;
@@ -343,4 +376,7 @@ pub(crate) fn mount() -> Mount {
         .operation(&SET_ISSUES, Reach::Org)
         .operation(&PHOTOS, Reach::Org)
         .operation(&PHOTO_ADD, Reach::Org)
+        .operation(&SUBMIT, Reach::Org)
+        .operation(&APPROVE, Reach::Org)
+        .operation(&VOID, Reach::Org)
 }
