@@ -100,4 +100,8 @@ tables! {
     "plan_versions": ["version_id", "job_id", "number", "came_from", "replaced_by", "plan", "at"],
     "seats": ["seat_id", "job_id", "title", "worker_id", "number"],
     "seat_days": ["seat_id", "day"],
+    "hour_kinds": ["kind_key", "name", "sort"],
+    "daily_reports": ["report_id", "job_id", "day", "number", "status", "version"],
+    "report_hours": ["report_id", "worker_id", "task_id", "kind_key", "hours"],
+    "report_progress": ["report_id", "task_id", "percent"],
 }
