@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 const MONEY: &[&str] = &[
     "money", "price", "cost", "amount", "currency", "wage", "salary", "payroll", "invoice", "budget", "fee", "rate",
     "tax", "pay", "paid", "cents", "total", "balance",

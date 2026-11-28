@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 use openworks::{Caller, Via};
 use openworks_core::Id;
 use openworks_server::{Gate, Own};
