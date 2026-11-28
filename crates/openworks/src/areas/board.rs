@@ -20,7 +20,7 @@ pub const BOARD: Declaration = openworks_core::list!(
     board,
 );
 
-fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+pub(crate) fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let [from, to] = lines(body)?;
     let days = window(date(from)?, date(to)?)?;
     let (first, last) = (days.starts_on().to_string(), days.ends_on().to_string());
