@@ -23,30 +23,24 @@ impl Gate {
     }
 }
 
-/// A route the server answers itself, beside the core's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Own {
-    Config,
-    SignIn,
-    Tokens,
-    SignOut,
-    OpenApi,
-    Inbox,
-    Close,
+macro_rules! own_routes {
+    ($($variant:ident),+ $(,)?) => {
+        /// A route the server answers itself, beside the core's.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Own {
+            $($variant),+
+        }
+
+        impl Own {
+            /// Every route the server answers itself.
+            pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
+        }
+    };
 }
 
-impl Own {
-    /// Every route the server answers itself.
-    pub const ALL: [Self; 7] = [
-        Self::Config,
-        Self::SignIn,
-        Self::Tokens,
-        Self::SignOut,
-        Self::OpenApi,
-        Self::Inbox,
-        Self::Close,
-    ];
+own_routes!(Config, SignIn, Tokens, SignOut, OpenApi, Inbox, Close);
 
+impl Own {
     /// The method and path; a path ending in `/` takes any rest.
     pub const fn route(self) -> (&'static str, &'static str) {
         match self {
