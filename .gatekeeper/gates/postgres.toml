@@ -1,0 +1,6 @@
+about = "the server's Postgres tests against a real database: each test file gets its own fresh database in a postgres:17 container"
+fix = "run the gate's command on a host with docker and fix the failing test the log names"
+budget_secs = 300
+setup = ["rust"]
+needs = ["containers"]
+run = "docker run -d --rm --name openworks-pg -e POSTGRES_PASSWORD=pg -p 5432:5432 postgres:17 && for _ in $(seq 60); do docker exec openworks-pg pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done && for t in main reports server; do docker exec openworks-pg createdb -h 127.0.0.1 -U postgres \"$t\" && OPENWORKS_TEST_DATABASE_URL=\"postgres://postgres:pg@127.0.0.1:5432/$t\" cargo test --locked -p openworks-server --test \"$t\" || exit 1; done"
