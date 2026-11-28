@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
 use openworks_db::reports::{
-    ADD, ADD_HOURS, ADD_PROGRESS, BY_DAY, CLEAR_HOURS, CLEAR_PROGRESS, EDIT, FIND, GET, HOURS as HOURS_SQL, KIND,
-    LIST as LIST_SQL, PROGRESS as PROGRESS_SQL,
+    ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES, CLEAR_PROGRESS,
+    CLEAR_WEATHER, EDIT, FIND, GET, HOURS as HOURS_SQL, ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL,
+    PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, WEATHER as WEATHER_SQL,
 };
-use openworks_db::{jobs, series, tasks, workers};
+use openworks_db::{attachments, jobs, series, tasks, workers};
 
 use crate::clients::{changed, lines, org};
 use crate::jobs::{date, job, of_job};
@@ -64,6 +65,58 @@ pub const HOURS_BY_DAY: Declaration = openworks_core::list!(
     queries: [jobs::GET, BY_DAY],
     hours_by_day,
 );
+
+/// Lists the weather intervals of the report with the body's id by start, as records of kind `report_weather`.
+pub const WEATHER: Declaration = openworks_core::list!(
+    "weather",
+    needs: Read,
+    record: "report_weather",
+    queries: [GET, jobs::GET, WEATHER_SQL],
+    weather,
+);
+
+/// Sets a report's weather from its `id` line, then one line each of tab-separated `starts`, `ends` (`HH:MM`, not overlapping) and `condition`; answers its id.
+pub const SET_WEATHER: Declaration = openworks_core::write!(
+    "set-weather",
+    needs: Write,
+    queries: [GET, jobs::GET, CLEAR_WEATHER, ADD_WEATHER, EDIT],
+    set_weather,
+);
+
+/// Lists the issues the report with the body's id raised, in order, as records of kind `report_issues`.
+pub const ISSUES: Declaration = openworks_core::list!(
+    "issues",
+    needs: Read,
+    record: "report_issues",
+    queries: [GET, jobs::GET, ISSUES_SQL],
+    issues,
+);
+
+/// Sets the issues a report raises from its `id` line, then one issue a line; the planner's board shows them on the report's day; answers its id.
+pub const SET_ISSUES: Declaration = openworks_core::write!(
+    "set-issues",
+    needs: Write,
+    queries: [GET, jobs::GET, CLEAR_ISSUES, ADD_ISSUE, EDIT],
+    set_issues,
+);
+
+/// Lists the photos of the report with the body's id, as records of kind `report_photos` with their task, name and size; never their content.
+pub const PHOTOS: Declaration = openworks_core::list!(
+    "photos",
+    needs: Read,
+    record: "report_photos",
+    queries: [GET, jobs::GET, PHOTOS_SQL],
+    photos,
+);
+
+/// Stores a photo of a task through the host's files; the body is the report id, the task id, the name, then the content, a line each; answers the file's id.
+pub const PHOTO_ADD: Declaration = openworks_core::create!(
+    "photo-add",
+    needs: Write,
+    queries: [GET, jobs::GET, tasks::GET, attachments::ADD, ADD_PHOTO, EDIT],
+    photo_add,
+)
+.by_hand();
 
 const FIELDS: [&str; 5] = ["job_id", "day", "number", "status", "version"];
 
@@ -154,6 +207,86 @@ fn set_progress(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     changed(tx.run(EDIT, &[org(who), text(id)])?)
 }
 
+fn weather(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+    let id = body.trim();
+    report(who, tx, id, Word::Read)?;
+    records(tx.run(WEATHER_SQL, &[org(who), text(id)])?, &["ends", "condition"])
+}
+
+fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
+    let id = id.trim();
+    editable(who, tx, id)?;
+    let mut intervals = Vec::new();
+    for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let [starts, ends, condition] = fields(line)?;
+        let (starts, ends) = (clock(starts)?, clock(ends)?);
+        if starts >= ends || condition.is_empty() {
+            return Err(Fail::Invalid(format!("weather is a start before its end and a condition: {line}")));
+        }
+        intervals.push((starts, ends, condition));
+    }
+    intervals.sort();
+    if let Some((before, after)) = intervals.iter().zip(intervals.iter().skip(1)).find(|(a, b)| a.1 > b.0) {
+        return Err(Fail::Invalid(format!("weather from {} overlaps {}", after.0, before.0)));
+    }
+    tx.run(CLEAR_WEATHER, &[org(who), text(id)])?;
+    for (starts, ends, condition) in intervals {
+        tx.run(ADD_WEATHER, &[org(who), text(id), text(&starts), text(&ends), text(condition)])?;
+    }
+    changed(tx.run(EDIT, &[org(who), text(id)])?)
+}
+
+fn clock(time: &str) -> Result<String, Fail> {
+    let digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
+    match time.split_once(':') {
+        Some((h, m)) if digits(h) && digits(m) && h < "24" && m < "60" => Ok(time.to_owned()),
+        _ => Err(Fail::Invalid(format!("not an HH:MM time: {time}"))),
+    }
+}
+
+fn issues(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+    let id = body.trim();
+    report(who, tx, id, Word::Read)?;
+    records(tx.run(ISSUES_SQL, &[org(who), text(id)])?, &["body"])
+}
+
+fn set_issues(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
+    let id = id.trim();
+    editable(who, tx, id)?;
+    tx.run(CLEAR_ISSUES, &[org(who), text(id)])?;
+    let raised = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    for (line, issue) in (1..).zip(raised) {
+        tx.run(ADD_ISSUE, &[org(who), text(id), Value::Int(line), text(issue)])?;
+    }
+    changed(tx.run(EDIT, &[org(who), text(id)])?)
+}
+
+fn photos(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+    let id = body.trim();
+    report(who, tx, id, Word::Read)?;
+    records(tx.run(PHOTOS_SQL, &[org(who), text(id)])?, &["task_id", "name", "size"])
+}
+
+fn photo_add(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let mut parts = call.body.splitn(4, '\n');
+    let (Some(id), Some(task), Some(name), Some(content)) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(Fail::Invalid("a photo needs a report, a task, a name and its content".to_owned()));
+    };
+    let (id, task) = (id.trim(), task.trim());
+    let job_id = editable(who, tx, id)?;
+    on_job(who, tx, task, &job_id)?;
+    let file = crate::files::store(call, tx, &format!("daily_reports/{id}"), name.trim(), content)?;
+    tx.run(ADD_PHOTO, &[org(who), text(&file), text(id), text(task)])?;
+    changed(tx.run(EDIT, &[org(who), text(id)])?)?;
+    Ok(file)
+}
+
 fn hours_by_day(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     of_job(who, tx, body, BY_DAY, &["day", "kind", "hours"])
 }
@@ -204,4 +337,10 @@ pub(crate) fn mount() -> Mount {
         .operation(&PROGRESS, Reach::Org)
         .operation(&SET_PROGRESS, Reach::Org)
         .operation(&HOURS_BY_DAY, Reach::Org)
+        .operation(&WEATHER, Reach::Org)
+        .operation(&SET_WEATHER, Reach::Org)
+        .operation(&ISSUES, Reach::Org)
+        .operation(&SET_ISSUES, Reach::Org)
+        .operation(&PHOTOS, Reach::Org)
+        .operation(&PHOTO_ADD, Reach::Org)
 }

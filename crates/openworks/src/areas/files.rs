@@ -12,7 +12,10 @@ fn attach(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let (Some(tag), Some(name), Some(content)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(Fail::Invalid("a file needs a tag, a name and its content".to_owned()));
     };
-    let (tag, name) = (tag.trim(), name.trim());
+    store(call, tx, tag.trim(), name.trim(), content)
+}
+
+pub(crate) fn store(call: &Call, tx: &mut dyn Tx, tag: &str, name: &str, content: &str) -> Result<String, Fail> {
     if tag.is_empty() || name.is_empty() {
         return Err(Fail::Invalid("a file needs a tag and a name".to_owned()));
     }
