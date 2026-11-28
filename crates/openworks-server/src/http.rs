@@ -138,16 +138,24 @@ fn reason(status: u16) -> &'static str {
 
 /// The time `serve` reads and the wait for the next connection it sleeps in.
 pub trait Clock {
-    fn now(&self) -> Instant;
+    fn now(&self) -> Duration;
     fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError>;
 }
 
-/// The wall clock.
-pub struct Wall;
+/// The wall clock, counting from when it started.
+pub struct Wall(Instant);
+
+impl Wall {
+    /// A wall clock that starts now.
+    #[must_use]
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+}
 
 impl Clock for Wall {
-    fn now(&self) -> Instant {
-        Instant::now()
+    fn now(&self) -> Duration {
+        self.0.elapsed()
     }
 
     fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError> {
@@ -167,7 +175,7 @@ pub fn serve(listener: TcpListener, every: Duration, clock: &impl Clock, reply: 
     });
     let mut next = clock.now();
     loop {
-        match clock.wait(&streams, next.saturating_duration_since(clock.now())) {
+        match clock.wait(&streams, next.saturating_sub(clock.now())) {
             Ok(stream) => reply(&stream),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,

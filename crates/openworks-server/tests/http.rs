@@ -12,13 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use openworks_server::http::{self, Answer, Clock};
 
 #[derive(Clone)]
 struct Fake {
-    start: Instant,
     passed: Arc<Mutex<Duration>>,
     quiet_waits: Arc<Mutex<usize>>,
 }
@@ -26,7 +25,6 @@ struct Fake {
 impl Fake {
     fn new(quiet_waits: usize) -> Self {
         Self {
-            start: Instant::now(),
             passed: Arc::default(),
             quiet_waits: Arc::new(Mutex::new(quiet_waits)),
         }
@@ -34,8 +32,8 @@ impl Fake {
 }
 
 impl Clock for Fake {
-    fn now(&self) -> Instant {
-        self.start + *self.passed.lock().unwrap()
+    fn now(&self) -> Duration {
+        *self.passed.lock().unwrap()
     }
 
     fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError> {
@@ -128,9 +126,9 @@ fn due_work_runs_again_every_interval_while_no_request_comes() {
     let clock = Fake::new(3);
     let (tell, told) = mpsc::channel();
     let read = clock.clone();
-    served(every, clock.clone(), move || tell.send(read.now()).unwrap_or_default());
+    served(every, clock, move || tell.send(read.now()).unwrap_or_default());
 
-    let ran: Vec<Instant> = (0..3).map(|_| told.recv().unwrap()).collect();
+    let ran: Vec<Duration> = (0..3).map(|_| told.recv().unwrap()).collect();
 
-    assert_eq!(ran, [clock.start, clock.start + every, clock.start + every * 2]);
+    assert_eq!(ran, [Duration::ZERO, every, every * 2]);
 }
