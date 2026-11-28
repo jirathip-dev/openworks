@@ -44,6 +44,50 @@ fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_le
     assert_ran(&summed, &ran);
 }
 
+#[test]
+fn the_database_refuses_weather_that_overlaps_or_is_not_a_clock_time() {
+    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
+        return;
+    };
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("weather-files");
+    let store = &Store::connect(&url, files).unwrap();
+    store.migrate().unwrap();
+    let org = text(&store.id().0);
+    let weather = |starts: &str, ends: &str| [org.clone(), text("r6"), text(starts), text(ends), text("Rain")];
+    store
+        .transact(&mut |tx| {
+            for statement in &SEED[..8] {
+                tx.run(statement, std::slice::from_ref(&org))?;
+            }
+            tx.run(reports::ADD_WEATHER, &weather("07:00", "09:00"))?;
+            tx.run(reports::ADD_WEATHER, &weather("09:00", "10:30"))?;
+            Ok(())
+        })
+        .unwrap();
+
+    let refused = [
+        ("08:30", "11:00"),
+        ("06:00", "07:30"),
+        ("7:00", "08:00"),
+        ("10:30", "24:00"),
+    ]
+    .map(|(starts, ends)| {
+        store
+            .transact(&mut |tx| tx.run(reports::ADD_WEATHER, &weather(starts, ends)).map(drop))
+            .is_err()
+    });
+
+    assert_eq!(refused, [true; 4]);
+    let mut kept = Vec::new();
+    store
+        .transact(&mut |tx| {
+            kept = tx.run(reports::WEATHER, &[org.clone(), text("r6")])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(kept.len(), 2);
+}
+
 fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
     let mut summed = Vec::new();
     let mut ran: Vec<Vec<Row>> = Vec::new();
