@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -136,8 +136,27 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Hands each connection on `listener` to `reply` one at a time, running `due` at once and then every `every`.
-pub fn serve(listener: TcpListener, every: Duration, reply: impl Fn(&TcpStream), due: impl Fn()) {
+/// The time `serve` reads and the wait for the next connection it sleeps in.
+pub trait Clock {
+    fn now(&self) -> Instant;
+    fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError>;
+}
+
+/// The wall clock.
+pub struct Wall;
+
+impl Clock for Wall {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError> {
+        streams.recv_timeout(timeout)
+    }
+}
+
+/// Hands each connection on `listener` to `reply` one at a time, running `due` at once and then every `every` by `clock`.
+pub fn serve(listener: TcpListener, every: Duration, clock: &impl Clock, reply: impl Fn(&TcpStream), due: impl Fn()) {
     let (send, streams) = mpsc::channel::<TcpStream>();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -146,16 +165,16 @@ pub fn serve(listener: TcpListener, every: Duration, reply: impl Fn(&TcpStream),
             }
         }
     });
-    let mut next = Instant::now();
+    let mut next = clock.now();
     loop {
-        match streams.recv_timeout(next.saturating_duration_since(Instant::now())) {
+        match clock.wait(&streams, next.saturating_duration_since(clock.now())) {
             Ok(stream) => reply(&stream),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        if Instant::now() >= next {
+        if clock.now() >= next {
             due();
-            next = Instant::now() + every;
+            next = clock.now() + every;
         }
     }
 }
