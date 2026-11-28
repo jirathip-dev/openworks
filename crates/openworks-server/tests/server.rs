@@ -112,6 +112,21 @@ fn propose_and_settle(server: &Server, store: &Store, org: &Id, person: &str, as
     assert!(said(&ask(server, "POST", "/clients/list", person, "")).contains("Proposed client"));
     assert_eq!(ask(server, "POST", &confirm, person, "").status, 404);
 
+    let unnamed = json_of(&ask(server, "POST", "/clients/save", assistant, "\n"));
+    let unnamed = unnamed["proposal"].as_str().unwrap().to_owned();
+    let before = trail(store, org);
+    let refused = ask(server, "POST", &format!("/inbox/{unnamed}/confirm"), person, "");
+    assert_eq!(refused.status, 400, "{}", said(&refused));
+    assert_eq!(trail(store, org), more(&before, 1));
+    let inbox = json_of(&ask(server, "GET", "/inbox", person, ""));
+    assert!(
+        inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|open| open["id"] == unnamed.as_str())
+    );
+
     let declined = json_of(&ask(server, "POST", "/clients/save", assistant, "\nDeclined client"));
     let decline = format!("/inbox/{}/decline", declined["proposal"].as_str().unwrap());
     assert_eq!(ask(server, "POST", &decline, person, "").status, 200);

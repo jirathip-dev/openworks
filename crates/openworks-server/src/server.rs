@@ -282,9 +282,10 @@ impl<'a> Server<'a> {
             body,
         });
         if response.status != 200 {
-            let reopened = self
-                .store
-                .transact(&mut |tx| tx.run(REOPEN, &[text(id), text(&caller.org.0)]).map(drop));
+            let reopened = self.write(|tx| {
+                tx.run(REOPEN, &[text(id), text(&caller.org.0)])?;
+                self.trail(tx, &caller.org, &caller.person, "inbox.reopen", id)
+            });
             if let Err(fail) = reopened {
                 log(&format!("reopen {id}: {fail}"));
             }
