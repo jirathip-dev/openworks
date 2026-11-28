@@ -7,11 +7,11 @@ pub const KIND: &str = "select kind_key from works.hour_kinds where org_id = $1 
 /// Adds an hour kind by key, or changes its name and sort.
 pub const KIND_SAVE: &str = "insert into works.hour_kinds (org_id, kind_key, name, sort) values ($1, $2, $3, $4) on conflict (org_id, kind_key) do update set name = excluded.name, sort = excluded.sort";
 
-/// Lists a job's reports by day: id, job, day, number, status and version.
-pub const LIST: &str = "select report_id, job_id, day, number, status, version from works.daily_reports where org_id = $1 and job_id = $2 order by day";
+/// Lists a job's reports by day: id, job, day, number, status, version and why it was voided.
+pub const LIST: &str = "select report_id, job_id, day, number, status, version, void_reason from works.daily_reports where org_id = $1 and job_id = $2 order by day";
 
 /// Reads one report, with the columns `LIST` reads.
-pub const GET: &str = "select report_id, job_id, day, number, status, version from works.daily_reports where org_id = $1 and report_id = $2";
+pub const GET: &str = "select report_id, job_id, day, number, status, version, void_reason from works.daily_reports where org_id = $1 and report_id = $2";
 
 /// Reads the id of a job's report on a day.
 pub const FIND: &str = "select report_id from works.daily_reports where org_id = $1 and job_id = $2 and day = $3";
@@ -19,12 +19,15 @@ pub const FIND: &str = "select report_id from works.daily_reports where org_id =
 /// Adds a job's report on a day with its number, as a draft at version 1.
 pub const ADD: &str = "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, $2, $3, $4, $5, 'draft', 1)";
 
-/// Moves a report to its next version.
-pub const EDIT: &str =
-    "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 returning report_id";
+/// Moves a draft or submitted report to its next version; it matches no approved or voided report, so a write that edits one rolls back.
+pub const EDIT: &str = "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 and status in ('draft', 'submitted') returning report_id";
 
-/// Moves a report from a status to the next, at its next version.
-pub const MOVE: &str = "update works.daily_reports set status = $3, version = version + 1 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
+/// Moves a report from a status to the next with why it is voided, at its next version.
+pub const MOVE: &str = "update works.daily_reports set status = $3, void_reason = $5, version = version + 1 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
+
+/// Deletes a draft report; its details go first.
+pub const DISCARD: &str =
+    "delete from works.daily_reports where org_id = $1 and report_id = $2 and status = 'draft' returning report_id";
 
 /// Lists a report's hours: worker, task, kind and hundredths of an hour.
 pub const HOURS: &str = "select worker_id, task_id, kind_key, hours from works.report_hours where org_id = $1 and report_id = $2 order by worker_id, task_id, kind_key";
@@ -53,6 +56,12 @@ pub const BY_DAY: &str = "select r.report_id, r.day, h.kind_key, cast(sum(h.hour
 pub const REPORTED: &str =
     "select cast(coalesce(sum(hours), 0) as bigint) from works.report_hours where org_id = $1 and task_id = $2";
 
+/// Lists a report's hours as a print shows them: worker, task and kind by name, and hundredths of an hour.
+pub const PRINTED_HOURS: &str = "select w.name, t.name, k.name, h.hours from works.report_hours h join works.workers w on w.org_id = h.org_id and w.worker_id = h.worker_id join works.tasks t on t.org_id = h.org_id and t.task_id = h.task_id join works.hour_kinds k on k.org_id = h.org_id and k.kind_key = h.kind_key where h.org_id = $1 and h.report_id = $2 order by w.name, t.sort, t.task_id, k.sort, k.kind_key";
+
+/// Lists a report's declared progress as a print shows it: task by name and percent.
+pub const PRINTED_PROGRESS: &str = "select t.name, g.percent from works.report_progress g join works.tasks t on t.org_id = g.org_id and t.task_id = g.task_id where g.org_id = $1 and g.report_id = $2 order by t.sort, t.task_id";
+
 /// Lists a report's weather intervals by start: start, end and condition.
 pub const WEATHER: &str =
     "select starts, ends, condition from works.report_weather where org_id = $1 and report_id = $2 order by starts";
@@ -65,7 +74,8 @@ pub const ADD_WEATHER: &str =
     "insert into works.report_weather (org_id, report_id, starts, ends, condition) values ($1, $2, $3, $4, $5)";
 
 /// Lists the issues a report raised in order: line and body.
-pub const ISSUES: &str = "select cast(line as text), body from works.report_issues where org_id = $1 and report_id = $2 order by line";
+pub const ISSUES: &str =
+    "select cast(line as text), body from works.report_issues where org_id = $1 and report_id = $2 order by line";
 
 /// Removes every issue a report raised.
 pub const CLEAR_ISSUES: &str = "delete from works.report_issues where org_id = $1 and report_id = $2";
@@ -82,3 +92,6 @@ pub const PHOTOS: &str = "select p.attachment_id, p.task_id, a.name, a.size from
 /// Records a stored file as a report's photo of a task.
 pub const ADD_PHOTO: &str =
     "insert into works.report_photos (org_id, attachment_id, report_id, task_id) values ($1, $2, $3, $4)";
+
+/// Removes every photo of a report; the stored files stay.
+pub const CLEAR_PHOTOS: &str = "delete from works.report_photos where org_id = $1 and report_id = $2";
