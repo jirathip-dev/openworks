@@ -95,3 +95,6 @@ pub const ADD_PHOTO: &str =
 
 /// Removes every photo of a report; the stored files stay.
 pub const CLEAR_PHOTOS: &str = "delete from works.report_photos where org_id = $1 and report_id = $2";
+
+/// Lists the reports still draft or submitted up to a day, oldest first, on the jobs a person reaches.
+pub const UNDECIDED: &str = "select r.report_id, r.job_id, r.day, r.status from works.daily_reports r join works.jobs j on j.org_id = r.org_id and j.job_id = r.job_id where r.org_id = $1 and r.status in ('draft', 'submitted') and r.day <= $2 and ($3::text is null or exists (select 1 from works.project_members m where m.org_id = j.org_id and m.project_id = j.project_id and m.person_id = $3)) order by r.day, r.report_id";
