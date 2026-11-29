@@ -11,6 +11,7 @@ repository = "https://github.com/jirathip-dev/openworks"
 [workspace.dependencies]
 openworks-core = { path = "crates/openworks-core", version = "0.2.0" }
 openworks-db = { path = "crates/openworks-db", version = "0.2.0" }
+openworks = { path = "crates/openworks", version = "0.2.0" }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

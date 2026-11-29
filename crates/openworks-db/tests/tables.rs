@@ -21,8 +21,10 @@ fn migrated() -> Vec<(String, Vec<String>)> {
                     .map(str::to_owned)
                     .collect();
                 tables.push((name.to_owned(), columns));
-            } else if let Some(rest) = statement.strip_prefix("alter table works.") {
-                let (name, column) = rest.split_once(" add column if not exists ").unwrap();
+            } else if let Some((name, column)) = statement
+                .strip_prefix("alter table works.")
+                .and_then(|rest| rest.split_once(" add column if not exists "))
+            {
                 let column = column.split_whitespace().next().unwrap().to_owned();
                 tables
                     .iter_mut()

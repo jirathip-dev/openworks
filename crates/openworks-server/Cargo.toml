@@ -10,7 +10,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-openworks = { path = "../openworks", version = "0.2.0" }
+openworks.workspace = true
 openworks-core.workspace = true
 openworks-db.workspace = true
 postgres = "0.19"
