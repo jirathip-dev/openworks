@@ -130,7 +130,8 @@ pub const PRINT: Declaration = openworks_core::read!(
 );
 
 /// Submits the draft report with the body's id; answers its id.
-pub const SUBMIT: Declaration = openworks_core::write!("submit", needs: Write, queries: [GET, jobs::GET, MOVE], submit);
+pub const SUBMIT: Declaration =
+    openworks_core::write!("submit", needs: Write, queries: [GET, jobs::GET, MOVE], submit);
 
 /// Approves the submitted report with the body's id, so it no longer changes; answers its id.
 pub const APPROVE: Declaration =
@@ -269,9 +270,7 @@ fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         let [starts, ends, condition] = fields(line)?;
         let (starts, ends) = (clock(starts)?, clock(ends)?);
         if starts >= ends || condition.is_empty() {
-            return Err(Fail::Invalid(format!(
-                "weather is a start before its end and a condition: {line}"
-            )));
+            return Err(Fail::Invalid(format!("weather is a start before its end and a condition: {line}")));
         }
         intervals.push((starts, ends, condition));
     }
@@ -281,10 +280,7 @@ fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     }
     tx.run(CLEAR_WEATHER, &[org(who), text(id)])?;
     for (starts, ends, condition) in intervals {
-        tx.run(
-            ADD_WEATHER,
-            &[org(who), text(id), text(&starts), text(&ends), text(condition)],
-        )?;
+        tx.run(ADD_WEATHER, &[org(who), text(id), text(&starts), text(&ends), text(condition)])?;
     }
     changed(tx.run(EDIT, &[org(who), text(id)])?)
 }
@@ -327,9 +323,7 @@ fn photo_add(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let mut parts = call.body.splitn(4, '\n');
     let (Some(id), Some(task), Some(name), Some(content)) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return Err(Fail::Invalid(
-            "a photo needs a report, a task, a name and its content".to_owned(),
-        ));
+        return Err(Fail::Invalid("a photo needs a report, a task, a name and its content".to_owned()));
     };
     let (id, task) = (id.trim(), task.trim());
     let job_id = editable(who, tx, id)?;
