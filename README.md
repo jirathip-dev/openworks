@@ -47,7 +47,7 @@ web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECO
 | `POST <route>` | each route of `GET /openapi.json`, with `Authorization: Bearer <token>` |
 | `GET <anything else>` | a file of the web bundle, else its `index.html` |
 
-The server's Postgres tests run when `OPENWORKS_TEST_DATABASE_URL` names a database (the `server` one is ignored unless run with `-- --include-ignored`); CI's `local/postgres` gate sets it.
+The server's Postgres tests run when `OPENWORKS_TEST_DATABASE_URL` names a database (the `main` and `server` ones are ignored unless run with `-- --include-ignored`); CI's `local/postgres` gate sets it.
 
 ## Checks
 

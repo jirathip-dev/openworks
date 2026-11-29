@@ -45,7 +45,10 @@ fn run(words: &[&str]) -> Result<String, String> {
             let every = or("OPENWORKS_DUE_SECONDS", "60")
                 .parse()
                 .map_err(|_| "OPENWORKS_DUE_SECONDS is a whole number of seconds".to_owned())?;
-            server(&store)?.serve(listener, Duration::from_secs(every));
+            let server = server(&store)?;
+            let bound = listener.local_addr().map_err(|error| format!("{address}: {error}"))?;
+            writeln!(std::io::stdout(), "serving on {bound}").ok();
+            server.serve(listener, Duration::from_secs(every));
             Ok("stopped".to_owned())
         }
         _ => Err(USAGE.to_owned()),
