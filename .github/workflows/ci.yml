@@ -13,23 +13,3 @@ jobs:
     uses: jirathip-dev/gatekeeper/.github/workflows/gates.yml@49e65a3c0e634088282c783f1f16211a7156fc75 # v1.7.0
     with: { scope: "${{ contains(github.event.pull_request.labels.*.name, 'merge-ready') && 'full' || 'light' }}" }
     secrets: { private-names: "${{ secrets.PRIVATE_NAMES }}" }
-
-  postgres:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      OPENWORKS_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
-        with:
-          key: postgres
-      - name: start the runner's Postgres
-        run: |
-          sudo systemctl start postgresql.service
-          sudo -u postgres psql -c "alter user postgres password 'postgres'"
-      - name: the server's tests against Postgres
-        run: cargo test --locked -p openworks-server

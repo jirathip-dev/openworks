@@ -10,12 +10,10 @@
 mod issuer_double;
 
 use std::env;
-use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
-use std::thread;
-use std::time::Duration;
+use std::process::{Child, Command, Output, Stdio};
 
 use issuer_double::{CLIENT, start};
 
@@ -45,20 +43,20 @@ fn said(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
-fn config_from(address: &str, child: &mut std::process::Child) -> String {
-    for _ in 0..200 {
-        if let Some(status) = child.try_wait().unwrap() {
-            panic!("serve exited before answering: {status}");
-        }
-        if let Ok(mut stream) = TcpStream::connect(address) {
-            write!(stream, "GET /auth/config HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
-            let mut answer = String::new();
-            stream.read_to_string(&mut answer).unwrap();
-            return answer;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    panic!("serve never listened on {address}");
+fn config_from(serving: &mut Child) -> String {
+    let mut line = String::new();
+    BufReader::new(serving.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let address = line
+        .trim()
+        .strip_prefix("serving on ")
+        .unwrap_or_else(|| panic!("serve said {line:?} instead of its address"));
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(stream, "GET /auth/config HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
 }
 
 #[test]
@@ -70,10 +68,10 @@ fn the_server_asks_for_its_database_before_anything_else() {
 }
 
 #[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
 fn the_server_migrates_inits_serves_and_names_its_words_otherwise() {
-    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
-        return;
-    };
+    let url = env::var("OPENWORKS_TEST_DATABASE_URL")
+        .expect("OPENWORKS_TEST_DATABASE_URL names the Postgres this test writes to");
     let issuer = start();
 
     let migrated = run(&["migrate"], Some(&url), &issuer);
@@ -90,17 +88,12 @@ fn the_server_migrates_inits_serves_and_names_its_words_otherwise() {
     assert!(!unknown.status.success());
     assert!(said(&unknown).starts_with("usage: openworks-server migrate"));
 
-    let address = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
     let mut serving = server(&["serve"], Some(&url), &issuer)
-        .env("OPENWORKS_ADDRESS", &address)
-        .stdout(Stdio::null())
+        .env("OPENWORKS_ADDRESS", "127.0.0.1:0")
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let answer = config_from(&address, &mut serving);
+    let answer = config_from(&mut serving);
     serving.kill().unwrap();
     serving.wait().unwrap();
 
