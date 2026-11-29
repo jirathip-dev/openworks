@@ -1,0 +1,178 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
+use std::env;
+use std::path::PathBuf;
+
+use openworks::Host;
+use openworks_core::{Row, Value};
+use openworks_db::reports;
+use openworks_server::Store;
+
+const SEED: [&str; 10] = [
+    "insert into works.orgs (org_id, name, created_at) values ($1, 'Works', 0)",
+    "insert into works.stages (org_id, stage_key, name, kind) values ($1, 'open', 'Open', 'open')",
+    "insert into works.projects (org_id, project_id, name, stage_key) values ($1, 'p1', 'Plant', 'open')",
+    "insert into works.jobs (org_id, job_id, project_id, number, status) values ($1, 'j1', 'p1', 'J-1', 'open'), ($1, 'j2', 'p1', 'J-2', 'open')",
+    "insert into works.tasks (org_id, task_id, job_id, name, sort) values ($1, 't1', 'j1', 'Dig', 1), ($1, 't2', 'j1', 'Pour', 2)",
+    "insert into works.workers (org_id, worker_id, name) values ($1, 'ada', 'Ada'), ($1, 'bo', 'Bo')",
+    "insert into works.hour_kinds (org_id, kind_key, name, sort) values ($1, 'regular', 'Regular', 1), ($1, 'overtime', 'Overtime', 2)",
+    "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, 'r6', 'j1', '2026-01-06', 'R-1', 'draft', 1), ($1, 'r5', 'j1', '2026-01-05', 'R-2', 'approved', 1), ($1, 'r7', 'j1', '2026-01-07', 'R-3', 'voided', 1), ($1, 'r8', 'j2', '2026-01-05', 'R-4', 'draft', 1)",
+    "insert into works.report_hours (org_id, report_id, worker_id, task_id, kind_key, hours) values ($1, 'r6', 'ada', 't1', 'regular', 800), ($1, 'r6', 'bo', 't2', 'regular', 400), ($1, 'r6', 'bo', 't2', 'overtime', 200), ($1, 'r5', 'ada', 't1', 'regular', 700), ($1, 'r7', 'ada', 't1', 'regular', 500), ($1, 'r8', 'ada', 't1', 'regular', 900)",
+    "insert into works.report_progress (org_id, report_id, task_id, percent) values ($1, 'r6', 't2', 10), ($1, 'r6', 't1', 55)",
+];
+
+fn text(text: &str) -> Value {
+    Value::Text(text.to_owned())
+}
+
+#[test]
+fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_leaves_an_approved_one_alone() {
+    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
+        return;
+    };
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reports-files");
+    let store = Store::connect(&url, files).unwrap();
+    store.migrate().unwrap();
+    let org = text(&(&store).id().0);
+    let (summed, ran) = seed_and_run(&store, &org);
+    assert_ran(&summed, &ran);
+}
+
+#[test]
+fn the_database_refuses_weather_that_overlaps_or_is_not_a_clock_time() {
+    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
+        return;
+    };
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("weather-files");
+    let store = &Store::connect(&url, files).unwrap();
+    store.migrate().unwrap();
+    let org = text(&store.id().0);
+    let weather = |starts: &str, ends: &str| [org.clone(), text("r6"), text(starts), text(ends), text("Rain")];
+    store
+        .transact(&mut |tx| {
+            for statement in &SEED[..8] {
+                tx.run(statement, std::slice::from_ref(&org))?;
+            }
+            tx.run(reports::ADD_WEATHER, &weather("07:00", "09:00"))?;
+            tx.run(reports::ADD_WEATHER, &weather("09:00", "10:30"))?;
+            Ok(())
+        })
+        .unwrap();
+
+    let refused = [
+        ("08:30", "11:00"),
+        ("06:00", "07:30"),
+        ("7:00", "08:00"),
+        ("10:30", "24:00"),
+    ]
+    .map(|(starts, ends)| {
+        store
+            .transact(&mut |tx| tx.run(reports::ADD_WEATHER, &weather(starts, ends)).map(drop))
+            .is_err()
+    });
+
+    assert_eq!(refused, [true; 4]);
+    let mut kept = Vec::new();
+    store
+        .transact(&mut |tx| {
+            kept = tx.run(reports::WEATHER, &[org.clone(), text("r6")])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(kept.len(), 2);
+}
+
+fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
+    let mut summed = Vec::new();
+    let mut ran: Vec<Vec<Row>> = Vec::new();
+    store
+        .transact(&mut |tx| {
+            for statement in SEED {
+                tx.run(statement, std::slice::from_ref(org))?;
+            }
+            summed = tx.run(reports::BY_DAY, &[org.clone(), text("j1")])?;
+            let report = |id: &str| [org.clone(), text(id)];
+            ran = vec![
+                tx.run(reports::EDIT, &report("r5"))?,
+                tx.run(reports::DISCARD, &report("r5"))?,
+                tx.run(reports::EDIT, &report("r6"))?,
+                tx.run(reports::PRINTED_HOURS, &report("r6"))?,
+                tx.run(reports::PRINTED_PROGRESS, &report("r6"))?,
+                tx.run(reports::CLEAR_HOURS, &report("r8"))?,
+                tx.run(reports::DISCARD, &report("r8"))?,
+            ];
+            let reopen = [
+                org.clone(),
+                text("r5"),
+                text("submitted"),
+                text("approved"),
+                Value::Null,
+            ];
+            let void = [
+                org.clone(),
+                text("r5"),
+                text("voided"),
+                text("submitted"),
+                text("Wrong day"),
+            ];
+            ran.push(tx.run(reports::MOVE, &reopen)?);
+            ran.push(tx.run(reports::MOVE, &void)?);
+            ran.push(tx.run(reports::GET, &report("r5"))?);
+            Ok(())
+        })
+        .unwrap();
+    (summed, ran)
+}
+
+fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
+    let row = |id: &str, day: &str, kind: &str, hours: i64| -> Row {
+        vec![text(id), text(day), text(kind), Value::Int(hours)]
+    };
+    assert_eq!(
+        summed,
+        [
+            row("r5", "2026-01-05", "regular", 700),
+            row("r6", "2026-01-06", "overtime", 200),
+            row("r6", "2026-01-06", "regular", 1200),
+        ]
+    );
+    let id = |id: &str| -> Vec<Row> { vec![vec![text(id)]] };
+    let named = |worker: &str, task: &str, kind: &str, hours: i64| -> Row {
+        vec![text(worker), text(task), text(kind), Value::Int(hours)]
+    };
+    let progress = |task: &str, percent: i64| -> Row { vec![text(task), Value::Int(percent)] };
+    let reason = vec![vec![
+        text("r5"),
+        text("j1"),
+        text("2026-01-05"),
+        text("R-2"),
+        text("voided"),
+        Value::Int(3),
+        text("Wrong day"),
+    ]];
+    assert_eq!(
+        ran,
+        [
+            Vec::new(),
+            Vec::new(),
+            id("r6"),
+            vec![
+                named("Ada", "Dig", "Regular", 800),
+                named("Bo", "Pour", "Regular", 400),
+                named("Bo", "Pour", "Overtime", 200),
+            ],
+            vec![progress("Dig", 55), progress("Pour", 10)],
+            Vec::new(),
+            id("r8"),
+            id("r5"),
+            id("r5"),
+            reason,
+        ]
+    );
+}

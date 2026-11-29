@@ -1,4 +1,8 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const HEAD_LIMIT: u64 = 64 * 1024;
 const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -129,5 +133,56 @@ fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
+    }
+}
+
+/// The time `serve` reads and the wait for the next connection it sleeps in.
+pub trait Clock {
+    fn now(&self) -> Duration;
+    fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError>;
+}
+
+/// The wall clock, counting from when it started.
+pub struct Wall(Instant);
+
+impl Wall {
+    /// A wall clock that starts now.
+    #[must_use]
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Clock for Wall {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn wait(&self, streams: &Receiver<TcpStream>, timeout: Duration) -> Result<TcpStream, RecvTimeoutError> {
+        streams.recv_timeout(timeout)
+    }
+}
+
+/// Hands each connection on `listener` to `reply` one at a time, running `due` at once and then every `every` by `clock`.
+pub fn serve(listener: TcpListener, every: Duration, clock: &impl Clock, reply: impl Fn(&TcpStream), due: impl Fn()) {
+    let (send, streams) = mpsc::channel::<TcpStream>();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if send.send(stream).is_err() {
+                break;
+            }
+        }
+    });
+    let mut next = clock.now();
+    loop {
+        match clock.wait(&streams, next.saturating_sub(clock.now())) {
+            Ok(stream) => reply(&stream),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if clock.now() >= next {
+            due();
+            next = clock.now() + every;
+        }
     }
 }

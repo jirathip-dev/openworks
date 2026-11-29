@@ -5,6 +5,7 @@ pub enum Issue {
     OpenSeat,
     OpenNeed,
     Clash,
+    Reported,
 }
 
 impl Issue {
@@ -15,6 +16,7 @@ impl Issue {
             Self::OpenSeat => "open_seat",
             Self::OpenNeed => "open_need",
             Self::Clash => "clash",
+            Self::Reported => "reported",
         }
     }
 }
@@ -26,6 +28,7 @@ pub struct Readiness {
     pub open_seats: usize,
     pub open_needs: usize,
     pub clashes: usize,
+    pub reported: usize,
 }
 
 impl Readiness {
@@ -36,6 +39,7 @@ impl Readiness {
             (self.open_seats > 0, Issue::OpenSeat),
             (self.open_needs > 0, Issue::OpenNeed),
             (self.clashes > 0, Issue::Clash),
+            (self.reported > 0, Issue::Reported),
         ]
         .into_iter()
         .filter_map(|(holds, issue)| holds.then_some(issue))

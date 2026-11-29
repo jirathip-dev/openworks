@@ -1,0 +1,21 @@
+Daily report {{number}}
+Job {{job}}, {{day}}
+{{status}}, version {{version}}
+{{#voided}}Voided: {{reason}}
+{{/voided}}
+Hours
+{{#hours}}{{worker}}, {{task}}, {{kind}}: {{hours}}
+{{/hours}}In all: {{summed}}
+
+Progress
+{{#progress}}{{task}}: {{percent}}%
+{{/progress}}
+Weather
+{{#weather}}{{starts}}-{{ends}}: {{condition}}
+{{/weather}}
+Issues
+{{#issues}}{{line}}. {{body}}
+{{/issues}}
+Photos
+{{#photos}}{{name}}, {{size}} bytes
+{{/photos}}

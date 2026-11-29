@@ -40,6 +40,10 @@ impl Store {
     /// Runs the server's own migrations, after the core's.
     pub fn migrate(&self) -> Result<(), Fail> {
         self.transact(&mut |tx| {
+            tx.run(
+                "select 1 from pg_advisory_xact_lock(hashtext('openworks.migrate'))",
+                &[],
+            )?;
             openworks_db::migrate(tx)?;
             for statement in SCHEMA.split(';').map(str::trim) {
                 if !statement.is_empty() {
@@ -55,7 +59,7 @@ impl Host for &Store {
     fn who(&self, credential: &str) -> Option<Caller> {
         let mut found = None;
         self.transact(&mut |tx| {
-            found = tokens::find(tx, credential)?;
+            found = tokens::find(tx, credential, self.now())?;
             Ok(())
         })
         .ok()?;

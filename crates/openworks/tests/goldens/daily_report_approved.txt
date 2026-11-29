@@ -1,0 +1,25 @@
+Daily report R-2023-1
+Job J-1, 2026-01-05
+approved, version 8
+
+Hours
+Ada, Dig, Regular: 8.00
+Ada, Dig, Overtime: 1.50
+Ada, Pour, Regular: 0.25
+Bo, Pour, Regular: 4.00
+In all: 13.75
+
+Progress
+Dig: 55%
+Pour: 10%
+
+Weather
+07:00-12:00: clear
+12:00-17:30: rain
+
+Issues
+1. Gate locked
+2. No access to the roof
+
+Photos
+wall.jpg, 4 bytes
