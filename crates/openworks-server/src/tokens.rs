@@ -67,73 +67,56 @@ fn hashed(token: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a failing test panics")]
 mod tests {
-    use openworks::{Caller, Via};
-    use openworks_core::{Fail, Id, Row, Tx, Value};
+    use std::env;
 
-    use super::{FIND, LIFETIME_MS, SAVE, SWEEP, find, issue};
+    use openworks::{Caller, Host, Via};
+    use openworks_core::{Fail, Id, Tx, Value};
 
-    #[derive(Default)]
-    struct Memory(Vec<Row>);
+    use super::{LIFETIME_MS, find, issue};
+    use crate::Store;
 
-    impl Tx for Memory {
-        fn run(&mut self, sql: &'static str, params: &[Value]) -> Result<Vec<Row>, Fail> {
-            Ok(match sql {
-                SAVE => {
-                    self.0.push(params.to_vec());
-                    Vec::new()
-                }
-                FIND => self
-                    .0
-                    .iter()
-                    .filter_map(|row| row.split_first())
-                    .filter(|(hash, _)| params.first() == Some(*hash))
-                    .map(|(_, rest)| rest.to_vec())
-                    .collect(),
-                SWEEP => {
-                    self.0.retain(|row| match (row.last(), params.first()) {
-                        (Some(Value::Int(created_at)), Some(Value::Int(cutoff))) => created_at > cutoff,
-                        _ => true,
-                    });
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            })
-        }
+    const ORG: &str = "insert into works.orgs (org_id, name, created_at) values ($1, 'Works', 0)";
+
+    const COUNT: &str = "select count(*) from server.tokens where org_id = $1";
+
+    fn count(tx: &mut dyn Tx, org: &Id) -> Result<Value, Fail> {
+        Ok(tx.run(COUNT, &[Value::Text(org.0.clone())])?.remove(0).remove(0))
     }
 
-    fn owner() -> Caller {
-        Caller {
+    #[test]
+    fn issuing_a_token_deletes_expired_rows_and_a_token_stops_working_after_its_lifetime() {
+        let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, env::temp_dir().join("tokens-files")).unwrap();
+        store.migrate().unwrap();
+        let org = (&store).id();
+        let caller = Caller {
             person: Id("p".to_owned()),
             email: "owner@o.test".to_owned(),
-            org: Id("o".to_owned()),
+            org: org.clone(),
             via: Via::Person,
-        }
-    }
-
-    #[test]
-    fn issuing_a_token_deletes_the_rows_of_expired_ones() -> Result<(), Fail> {
-        let mut tx = Memory::default();
-        let at = 1_000;
-        let old = issue(&mut tx, &owner(), at)?;
-        let kept = issue(&mut tx, &owner(), at + 1)?;
-        let fresh = issue(&mut tx, &owner(), at + LIFETIME_MS)?;
-        assert_eq!(tx.0.len(), 2);
-        assert!(find(&mut tx, &old, at + LIFETIME_MS)?.is_none());
-        assert!(find(&mut tx, &kept, at + LIFETIME_MS)?.is_some());
-        assert!(find(&mut tx, &fresh, at + LIFETIME_MS)?.is_some());
-        Ok(())
-    }
-
-    #[test]
-    fn a_token_stops_working_once_its_lifetime_has_passed() -> Result<(), Fail> {
-        let caller = owner();
-        let mut tx = Memory::default();
-        let at = 1_000;
-        let token = issue(&mut tx, &caller, at)?;
-        let found = find(&mut tx, &token, at + LIFETIME_MS - 1)?;
-        assert_eq!(found.map(|found| found.person), Some(caller.person));
-        assert!(find(&mut tx, &token, at + LIFETIME_MS)?.is_none());
-        Ok(())
+        };
+        (&store)
+            .transact(&mut |tx| {
+                tx.run(ORG, &[Value::Text(org.0.clone())])?;
+                let at = 1_000;
+                let old = issue(tx, &caller, at)?;
+                let kept = issue(tx, &caller, at + 1)?;
+                assert_eq!(count(tx, &org)?, Value::Int(2));
+                assert_eq!(
+                    find(tx, &old, at + LIFETIME_MS - 1)?.map(|found| found.org),
+                    Some(org.clone())
+                );
+                assert!(find(tx, &old, at + LIFETIME_MS)?.is_none());
+                let fresh = issue(tx, &caller, at + LIFETIME_MS)?;
+                assert_eq!(count(tx, &org)?, Value::Int(2));
+                assert!(find(tx, &kept, at + LIFETIME_MS)?.is_some());
+                assert!(find(tx, &fresh, at + LIFETIME_MS)?.is_some());
+                Ok(())
+            })
+            .unwrap();
     }
 }
