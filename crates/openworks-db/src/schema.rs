@@ -101,7 +101,10 @@ tables! {
     "seats": ["seat_id", "job_id", "title", "worker_id", "number"],
     "seat_days": ["seat_id", "day"],
     "hour_kinds": ["kind_key", "name", "sort"],
-    "daily_reports": ["report_id", "job_id", "day", "number", "status", "version"],
+    "daily_reports": ["report_id", "job_id", "day", "number", "status", "version", "void_reason"],
     "report_hours": ["report_id", "worker_id", "task_id", "kind_key", "hours"],
     "report_progress": ["report_id", "task_id", "percent"],
+    "report_weather": ["report_id", "starts", "ends", "condition"],
+    "report_issues": ["report_id", "line", "body"],
+    "report_photos": ["attachment_id", "report_id", "task_id"],
 }

@@ -1,12 +1,22 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 mod memory;
 #[expect(dead_code, reason = "the board changes no row")]
 mod table;
+mod window;
 
 use memory::{ok, send};
 use openworks::Openworks;
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{equipment, jobs, seats, tasks};
+use openworks_db::{equipment, jobs, reports, seats, tasks};
 use table::{Trail, select, text};
+use window::{booked, in_window};
 
 #[derive(Clone)]
 struct Store {
@@ -15,6 +25,7 @@ struct Store {
     seats: Vec<Row>,
     days: Vec<Row>,
     needs: Vec<Row>,
+    raised: Vec<Row>,
     trail: Trail,
 }
 
@@ -71,6 +82,7 @@ impl Default for Store {
                 row(&["o1", "n2", "j1", "-", "lift", "2026-01-20", "2026-01-21", "-"]),
                 row(&["o1", "n3", "j1", "-", "lift", "2026-01-06", "2026-01-06", "b1"]),
             ],
+            raised: vec![row(&["o1", "j1", "2026-01-08"]), row(&["o1", "j1", "2026-01-08"])],
             trail: Trail::default(),
         }
     }
@@ -82,27 +94,23 @@ impl Tx for Store {
             return Ok(rows);
         }
         Ok(match sql {
-            jobs::BOARD => select(&self.jobs, |job| {
-                job[0] == p[0] && key(&job[8]) <= key(&p[2]) && key(&job[9]) >= key(&p[1])
-            }),
+            jobs::BOARD => select(&self.jobs, |job| in_window(job, p)),
             tasks::LIST => select(&self.tasks, |task| task[0] == p[0] && task[2] == p[1]),
             seats::LIST => select(&self.seats, |seat| seat[0] == p[0] && seat[2] == p[1]),
-            seats::BOOKED => self
-                .days
-                .iter()
-                .filter(|day| day[0] == p[0] && between(&day[2], &p[1], &p[2]))
-                .filter_map(|day| {
-                    self.seats
-                        .iter()
-                        .find(|seat| seat[..2] == day[..2])
-                        .map(|seat| (day, seat))
-                })
-                .map(|(day, seat)| vec![seat[1].clone(), seat[2].clone(), seat[4].clone(), day[2].clone()])
-                .collect(),
+            seats::BOOKED => booked(&self.days, &self.seats, |day, _| {
+                day[0] == p[0] && between(&day[2], &p[1], &p[2])
+            }),
             equipment::NEEDS => select(&self.needs, |need| need[0] == p[0] && need[7] == Value::Null)
                 .into_iter()
                 .map(|need| need[..6].to_vec())
                 .collect(),
+            reports::RAISED => {
+                let on_days = self
+                    .raised
+                    .iter()
+                    .filter(|issue| issue[..2] == p[..2] && between(&issue[2], &p[2], &p[3]));
+                vec![vec![Value::Int(i64::try_from(on_days.count()).unwrap())]]
+            }
             _ => Vec::new(),
         })
     }
@@ -121,7 +129,9 @@ fn the_board_counts_each_job_s_tasks_and_crew_and_computes_its_clashes_issues_an
     assert_eq!(rows.len(), 2, "{week}");
     assert!(rows[0].starts_with(r#""j1""#), "{week}");
     assert!(
-        rows[0].ends_with(r#","tasks":1,"crew":2,"open_seats":0,"clashes":1,"issues":"clash","ready":0,"ext":{}},"#),
+        rows[0].ends_with(
+            r#","tasks":1,"crew":2,"open_seats":0,"clashes":1,"issues":"clash,reported","ready":0,"ext":{}},"#
+        ),
         "{week}"
     );
     assert!(rows[1].starts_with(r#""j2""#), "{week}");

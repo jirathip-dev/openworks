@@ -156,6 +156,10 @@ fn recent(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     Ok(lines(&tx.run(RECENT_SQL, &[org(call.who)])?))
 }
 
+pub(crate) fn needs(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Word, Fail> {
+    rule(call, tx, key).map(|rule| rule.needs)
+}
+
 fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
     if let Some(kind) = held(call).find(|kind| kind.key == key) {
         return Ok(Rule {

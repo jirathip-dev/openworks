@@ -52,6 +52,7 @@ impl<'a> Server<'a> {
         http::serve(
             listener,
             every,
+            &http::Wall::start(),
             |stream| self.reply(stream),
             || {
                 if let Err(fail) = self.openworks.run_due(self.store.now()) {

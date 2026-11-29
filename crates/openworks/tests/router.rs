@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test panics"
+)]
+
 mod common;
 
 use std::cell::{Cell, RefCell};
@@ -238,7 +246,10 @@ fn migrate_runs_every_statement_and_again_does_the_same() {
     openworks.migrate().unwrap();
 
     assert_eq!(once.len(), statements);
-    assert!(once.iter().all(|(sql, _)| sql.contains("if not exists")));
+    assert!(
+        once.iter()
+            .all(|(sql, _)| sql.contains("if not exists") || sql.contains("if exists"))
+    );
     assert_eq!(host.committed.borrow().statements[once.len()..], once[..]);
 }
 
