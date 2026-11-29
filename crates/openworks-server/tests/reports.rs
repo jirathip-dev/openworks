@@ -27,15 +27,18 @@ const SEED: [&str; 10] = [
     "insert into works.report_progress (org_id, report_id, task_id, percent) values ($1, 'r6', 't2', 10), ($1, 'r6', 't1', 55)",
 ];
 
+fn database_url() -> String {
+    env::var("OPENWORKS_TEST_DATABASE_URL").expect("OPENWORKS_TEST_DATABASE_URL names the Postgres this test writes to")
+}
+
 fn text(text: &str) -> Value {
     Value::Text(text.to_owned())
 }
 
 #[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
 fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_leaves_an_approved_one_alone() {
-    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
-        return;
-    };
+    let url = database_url();
     let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reports-files");
     let store = Store::connect(&url, files).unwrap();
     store.migrate().unwrap();
@@ -45,10 +48,9 @@ fn the_database_sums_a_job_s_hours_by_day_and_kind_without_voided_reports_and_le
 }
 
 #[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
 fn the_database_refuses_weather_that_overlaps_or_is_not_a_clock_time() {
-    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
-        return;
-    };
+    let url = database_url();
     let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("weather-files");
     let store = &Store::connect(&url, files).unwrap();
     store.migrate().unwrap();
