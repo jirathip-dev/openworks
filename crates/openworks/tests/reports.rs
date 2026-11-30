@@ -549,6 +549,33 @@ fn a_report_takes_every_step_of_its_statechart_and_no_other() {
 }
 
 #[test]
+fn only_a_submitted_report_is_voided_and_an_approved_one_is_reopened_first() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let id = reported(post);
+    let void = |id: &str| post("/daily-reports/void", "owner", &format!("{id}\nRained off"));
+
+    let draft = void(&id);
+    assert_eq!(
+        (draft.status, draft.body.as_str()),
+        (400, &*format!("invalid: report {id} is draft and cannot be voided"))
+    );
+    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/approve", "owner", &id));
+    let approved = void(&id);
+    assert_eq!(
+        (approved.status, approved.body.as_str()),
+        (400, &*format!("invalid: report {id} is approved and cannot be voided"))
+    );
+    assert_eq!(status_of(&host, &id).as_deref(), Some("approved"));
+
+    ok(post("/daily-reports/reopen", "owner", &id));
+    assert_eq!(ok(void(&id)), id);
+    assert_eq!(status_of(&host, &id).as_deref(), Some("voided"));
+}
+
+#[test]
 fn a_report_is_voided_with_a_reason_and_restored_by_someone_who_approves() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
