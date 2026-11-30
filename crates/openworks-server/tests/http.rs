@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use openworks_server::http::{self, Answer, Clock};
 
+const LIMIT: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 struct Fake {
     passed: Arc<Mutex<Duration>>,
@@ -44,7 +46,7 @@ impl Clock for Fake {
             return Err(RecvTimeoutError::Timeout);
         }
         drop(left);
-        streams.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        streams.recv_timeout(LIMIT)
     }
 }
 
@@ -70,7 +72,9 @@ fn served(every: Duration, clock: Fake, due: impl Fn() + Send + 'static) -> (Soc
 
 fn get(address: SocketAddr) -> String {
     let mut said = String::new();
-    TcpStream::connect(address).unwrap().read_to_string(&mut said).unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    stream.read_to_string(&mut said).unwrap();
     said
 }
 
@@ -128,7 +132,7 @@ fn due_work_runs_again_every_interval_while_no_request_comes() {
     let read = clock.clone();
     served(every, clock, move || tell.send(read.now()).unwrap_or_default());
 
-    let ran: Vec<Duration> = (0..3).map(|_| told.recv().unwrap()).collect();
+    let ran: Vec<Duration> = (0..3).map(|_| told.recv_timeout(LIMIT).unwrap()).collect();
 
     assert_eq!(ran, [Duration::ZERO, every, every * 2]);
 }
