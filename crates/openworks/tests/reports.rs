@@ -559,14 +559,14 @@ fn only_a_submitted_report_is_voided_and_an_approved_one_is_reopened_first() {
     let draft = void(&id);
     assert_eq!(
         (draft.status, draft.body.as_str()),
-        (400, &*format!("report {id} is draft and cannot be voided"))
+        (400, &*format!("invalid: report {id} is draft and cannot be voided"))
     );
     ok(post("/daily-reports/submit", "owner", &id));
     ok(post("/daily-reports/approve", "owner", &id));
     let approved = void(&id);
     assert_eq!(
         (approved.status, approved.body.as_str()),
-        (400, &*format!("report {id} is approved and cannot be voided"))
+        (400, &*format!("invalid: report {id} is approved and cannot be voided"))
     );
     assert_eq!(status_of(&host, &id).as_deref(), Some("approved"));
 
