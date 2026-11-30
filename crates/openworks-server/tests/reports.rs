@@ -90,6 +90,56 @@ fn the_database_refuses_weather_that_overlaps_or_is_not_a_clock_time() {
     assert_eq!(kept.len(), 2);
 }
 
+#[test]
+fn the_database_lists_undecided_reports_up_to_a_day_and_only_on_the_member_s_projects_when_reach_is_limited() {
+    let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
+        return;
+    };
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("undecided-files");
+    let store = &Store::connect(&url, files).unwrap();
+    store.migrate().unwrap();
+    let org = text(&store.id().0);
+    let other = [
+        "insert into works.projects (org_id, project_id, name, stage_key) values ($1, 'p2', 'Yard', 'open')",
+        "insert into works.jobs (org_id, job_id, project_id, number, status) values ($1, 'j3', 'p2', 'J-3', 'open')",
+        "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, 'r9', 'j3', '2026-01-04', 'R-5', 'submitted', 1)",
+        "insert into works.project_roles (org_id, role_key, name) values ($1, 'lead', 'Lead')",
+        "insert into works.project_members (org_id, project_id, person_id, role_key) values ($1, 'p1', 'ada', 'lead')",
+    ];
+    let mut listed = Vec::new();
+    store
+        .transact(&mut |tx| {
+            for statement in SEED[..8].iter().chain(&other) {
+                tx.run(statement, std::slice::from_ref(&org))?;
+            }
+            let mut undecided = |to: &str, person: Value| tx.run(reports::UNDECIDED, &[org.clone(), text(to), person]);
+            listed = vec![
+                undecided("2026-01-05", Value::Null)?,
+                undecided("2026-01-06", text("ada"))?,
+                undecided("2026-01-06", text("bo"))?,
+            ];
+            Ok(())
+        })
+        .unwrap();
+
+    let row =
+        |id: &str, job: &str, day: &str, status: &str| -> Row { vec![text(id), text(job), text(day), text(status)] };
+    assert_eq!(
+        listed,
+        [
+            vec![
+                row("r9", "j3", "2026-01-04", "submitted"),
+                row("r8", "j2", "2026-01-05", "draft"),
+            ],
+            vec![
+                row("r8", "j2", "2026-01-05", "draft"),
+                row("r6", "j1", "2026-01-06", "draft")
+            ],
+            Vec::new(),
+        ]
+    );
+}
+
 fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
     let mut summed = Vec::new();
     let mut ran: Vec<Vec<Row>> = Vec::new();
