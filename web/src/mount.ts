@@ -1,5 +1,6 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
+import { report, type DailyReport } from "./report.ts";
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
 
@@ -7,6 +8,7 @@ export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
+  report?: () => DailyReport | Promise<DailyReport>;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
 };
 
@@ -19,7 +21,8 @@ const blank: Screen = () => ({ blocks: [] });
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
     const at = destination(path);
-    const page = await (o.screens?.[at] ?? blank)(filler(o.slots ?? {}));
+    const defaults: Partial<Record<Destination, Screen>> = o.report ? { reports: report(o.report) } : {};
+    const page = await (o.screens?.[at] ?? defaults[at] ?? blank)(filler(o.slots ?? {}));
     return frame(at, (await o.shell?.()) ?? { org: null, waiting: 0 }, page);
   },
   act: (a, path) => o.act?.(a, path) ?? {},
