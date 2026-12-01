@@ -4,13 +4,14 @@ import { asked, picked, planner, type Planning } from "./planner.ts";
 import { projects, type Projects } from "./projects.ts";
 import { destinations, filler, frame, type Destination, type Page, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
+import { crew, type Crews } from "./crew.ts";
 
 export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
-  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; planner?: Planning };
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews>; planner?: Planning };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -51,7 +52,7 @@ const steer = async (o: Openworks, a: Action, path: string): Promise<Answer | un
   return undefined;
 };
 
-const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects) });
+const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects), crew: crew(o.read?.crew) });
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => frame(destination(path), (await o.shell?.()) ?? { org: null, waiting: 0 }, await page(o, path)),
