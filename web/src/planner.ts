@@ -179,7 +179,7 @@ const worked = (p: Plan, o: Opened): Block => {
         type: "stat",
         id: "hours-figures",
         items: [
-          { label: "budget, person-hours", value: hours(o.planned) },
+          { label: "planned, person-hours", value: hours(o.planned) },
           { label: "used", value: hours(used) },
           { label: "left", value: hours(left), tone: left < 0 ? "bad" : "ok" },
         ],
@@ -193,7 +193,7 @@ const worked = (p: Plan, o: Opened): Block => {
         x: dates.map((d) => `${weekday(d)} ${Number(d.slice(8))}`),
         series: [
           { name: "used", as: "bar", values: dates.map((d) => sum(o.hours.filter((h) => h.day === d))) },
-          { name: "budget", as: "line", dash: true, tone: "mute", values: dates.map(() => o.planned / dates.length) },
+          { name: "planned", as: "line", dash: true, tone: "mute", values: dates.map(() => o.planned / dates.length) },
         ],
       },
       {
