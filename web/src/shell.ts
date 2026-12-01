@@ -61,3 +61,20 @@ export const frame = (at: Destination, shell: Shell, page: Page): Block => {
     blocks: [nav(at, shell), ...page.blocks],
   };
 };
+
+export const listed = (id: string, header: string, rows: Block[], none: string, side = false): Block => ({
+  type: "section",
+  id,
+  header,
+  blocks: [{ type: "list", id: `${id}-rows`, rows }, ...(rows.length ? [] : [{ type: "text", id: `${id}-none`, markdown: none } as const])],
+  ...(side ? { side } : {}),
+});
+
+export const chips = <T extends string>(options: readonly T[], at: T): Block => ({
+  type: "chips",
+  id: "which",
+  name: "which",
+  action: "which",
+  options: options.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })),
+  selected: [at],
+});
