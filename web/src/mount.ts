@@ -3,6 +3,7 @@ import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blo
 import { approvals, kinds, type Approvals } from "./approvals.ts";
 import { orders, which, type Orders } from "./orders.ts";
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
+import { projects, type Projects } from "./projects.ts";
 import { theme } from "./theme.ts";
 import { quiet, today, type Today } from "./today.ts";
 
@@ -18,6 +19,7 @@ export type Openworks = {
   slots?: Slots;
   data?: Data;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects> };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -32,24 +34,27 @@ const place = (path: string): Place => {
 
 const one = <T extends string>(options: readonly T[], value: string | null, or: T): T => options.find((o) => o === value) ?? or;
 
+const own: readonly Destination[] = ["today", "orders", "approvals"];
+
 const blank: Screen = () => ({ blocks: [] });
 
 const builtIn = (o: Openworks, shell: Shell, p: Place): Partial<Record<Destination, Screen>> => ({
   today: async (fill) => today((await o.data?.today?.()) ?? quiet, shell.org === null, fill),
   orders: async (fill) => orders((await o.data?.orders?.(p.picked)) ?? { orders: [], picked: null }, one(which, p.which, "open"), fill),
   approvals: async () => approvals((await o.data?.approvals?.()) ?? { waiting: [], decided: [] }, one(kinds, p.which, "all")),
+  projects: projects(o.read?.projects),
 });
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
     const p = place(path);
     const shell = (await o.shell?.()) ?? { org: null, waiting: 0 };
-    const page = await (o.screens?.[p.at] ?? builtIn(o, shell, p)[p.at] ?? blank)(filler(o.slots ?? {}));
+    const page = await (o.screens?.[p.at] ?? builtIn(o, shell, p)[p.at] ?? blank)(filler(o.slots ?? {}), p.picked);
     return frame(p.at, shell, page);
   },
   act: (a, path) => {
     const p = place(path);
-    if (o.screens?.[p.at]) return o.act?.(a, path) ?? {};
+    if (o.screens?.[p.at] || !own.includes(p.at)) return o.act?.(a, path) ?? {};
     if (a.action === "which") return { open: `${p.path}?which=${String([a.values?.["which"]].flat()[0])}` };
     if (a.action === "open-setup") return { open: "/setup" };
     return o.act?.(a, path) ?? {};
