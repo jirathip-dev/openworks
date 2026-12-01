@@ -109,7 +109,7 @@ const cases: [string, string, typeof empty, Plan][] = [
 for (const [name, path, shell, p] of cases) {
   test(`${path} draws the approved ${name} screen`, async () => {
     const asks: unknown[] = [];
-    const got = await drawn(path, { shell: () => shell, slots, planner: (ask) => (asks.push(ask), p) });
+    const got = await drawn(path, { shell: () => shell, slots, read: { planner: (ask) => (asks.push(ask), p) } });
     assert.deepEqual(got, unfooted(fixture(name)));
     assert.equal(asks.length, 1);
   });
@@ -117,7 +117,7 @@ for (const [name, path, shell, p] of cases) {
 
 test("the planner reads the ask its path names", async () => {
   const asks: unknown[] = [];
-  const o: Openworks = { planner: (ask) => (asks.push(ask), none) };
+  const o: Openworks = { read: { planner: (ask) => (asks.push(ask), none) } };
   for (const path of ["/planner", "/planner/new", "/planner/job/1042", "/planner/month", "/planner/month/2026-12-09", "/planner/table"]) await drawn(path, o);
   assert.deepEqual(asks, [
     { view: "timeline" },
@@ -130,7 +130,7 @@ test("the planner reads the ask its path names", async () => {
 });
 
 test("the view chips, New job and a tapped day open the planner's other paths", async () => {
-  const o: Openworks = { planner: () => month };
+  const o: Openworks = { read: { planner: () => month } };
   assert.deepEqual(await act("/planner", o, "view", { view: ["month"] }), { open: "/planner/month" });
   assert.deepEqual(await act("/planner/month", o, "view", { view: ["table"] }), { open: "/planner/table" });
   assert.deepEqual(await act("/planner/table", o, "view", { view: ["timeline"] }), { open: "/planner" });
@@ -143,8 +143,8 @@ test("the view chips, New job and a tapped day open the planner's other paths", 
 test("the planner's writes go to the host, and a host's own planner keeps them all", async () => {
   const seen: string[] = [];
   const host: Openworks["act"] = (a) => (seen.push(a.action), { toast: { title: a.action } });
-  assert.deepEqual(await act("/planner", { planner: () => plan, act: host }, "schedule", { bar: "b1" }), { toast: { title: "schedule" } });
-  const own: Openworks = { planner: () => plan, act: host, screens: { planner: () => ({ blocks: [] }) } };
+  assert.deepEqual(await act("/planner", { read: { planner: () => plan }, act: host }, "schedule", { bar: "b1" }), { toast: { title: "schedule" } });
+  const own: Openworks = { read: { planner: () => plan }, act: host, screens: { planner: () => ({ blocks: [] }) } };
   assert.deepEqual(await act("/planner", own, "view", { view: ["month"] }), { toast: { title: "view" } });
   assert.deepEqual(await drawn("/planner/month", own), await drawn("/planner/month", { screens: own.screens }));
   assert.deepEqual(seen, ["schedule", "view"]);

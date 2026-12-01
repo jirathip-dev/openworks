@@ -1,6 +1,7 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
 import { asked, picked, planner, type Planning } from "./planner.ts";
+import { projects, type Projects } from "./projects.ts";
 import { destinations, filler, frame, type Destination, type Page, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
 
@@ -8,8 +9,8 @@ export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
-  planner?: Planning;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; planner?: Planning };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -20,12 +21,12 @@ const destination = (path: string): Destination => destinations.find((d) => d.id
 
 const blank: Screen = () => ({ blocks: [] });
 
-const plans = (o: Openworks, path: string): Planning | undefined => (destination(path) === "planner" && !o.screens?.planner ? o.planner : undefined);
+const plans = (o: Openworks, path: string): Planning | undefined => (destination(path) === "planner" && !o.screens?.planner ? o.read?.planner : undefined);
 
 const page = async (o: Openworks, path: string): Promise<Page> => {
   const fill = filler(o.slots ?? {});
   const plan = plans(o, path);
-  if (!plan) return (o.screens?.[destination(path)] ?? blank)(fill);
+  if (!plan) return (o.screens?.[destination(path)] ?? defaults(o)[destination(path)] ?? blank)(fill, parts(path)[1] || null);
   const ask = asked(parts(path).slice(1));
   return planner(ask, await plan(ask), fill);
 };
@@ -49,6 +50,8 @@ const steer = async (o: Openworks, a: Action, path: string): Promise<Answer | un
   }
   return undefined;
 };
+
+const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects) });
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => frame(destination(path), (await o.shell?.()) ?? { org: null, waiting: 0 }, await page(o, path)),
