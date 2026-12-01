@@ -25,7 +25,7 @@ export type Slots = Partial<Record<SlotName, Filler[]>>;
 
 export type Fill = (slot: SlotName) => Block[];
 
-export type Page = { title?: string; actions?: Act[]; blocks: Block[] };
+export type Page = { id?: string; title?: string; actions?: Act[]; blocks: Block[] };
 
 export type Screen = (fill: Fill, id: string | null) => Page | Promise<Page>;
 
@@ -55,9 +55,26 @@ export const frame = (at: Destination, shell: Shell, page: Page): Block => {
   const d = destinations.find((l) => l.id === at) ?? foot;
   return {
     type: "screen",
-    id: d.screen,
+    id: page.id ?? d.screen,
     title: page.title ?? d.title,
     ...(page.actions?.length ? { actions: page.actions } : {}),
     blocks: [nav(at, shell), ...page.blocks],
   };
 };
+
+export const listed = (id: string, header: string, rows: Block[], none: string, side = false): Block => ({
+  type: "section",
+  id,
+  header,
+  blocks: [{ type: "list", id: `${id}-rows`, rows }, ...(rows.length ? [] : [{ type: "text", id: `${id}-none`, markdown: none } as const])],
+  ...(side ? { side } : {}),
+});
+
+export const chips = <T extends string>(options: readonly T[], at: T): Block => ({
+  type: "chips",
+  id: "which",
+  name: "which",
+  action: "which",
+  options: options.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })),
+  selected: [at],
+});

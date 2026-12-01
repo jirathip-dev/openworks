@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { openworks, theme, type Openworks } from "../src/index.ts";
+import { openworks, theme, type Approvals, type Data, type Openworks, type Order, type Today } from "../src/index.ts";
 
 const design = new URL("../../docs/design/default-screens/", import.meta.url);
 const fixtures = readdirSync(new URL("screens/", design)).map((f) => ({ f, s: JSON.parse(readFileSync(new URL(`screens/${f}`, design), "utf8")) }));
@@ -59,4 +59,106 @@ test("a pack fills its slot with its own section, and with no pack the slot is a
 
 test("an unknown path opens Today", async () => {
   assert.equal((await drawn("/nowhere", {})).id, "today");
+});
+
+const pack = (slot: string, design: string) => {
+  const b = JSON.stringify(fixture(design)).match(new RegExp(`"id":"${slot}","header":"Example pack","blocks":(\\[.*?\\]),"footer"`));
+  if (!b?.[1]) throw new Error(`no ${slot} in ${design}`);
+  return { [slot]: [{ pack: "Example pack", blocks: JSON.parse(b[1]) }] };
+};
+const unfooted = (design: string) => JSON.parse(JSON.stringify(fixture(design)).replaceAll(/,"footer":"A pack slot: [^"]*"/g, ""));
+
+const designToday: Today = {
+  jobs: 6,
+  crews: 4,
+  mine: [
+    { job: "1042", title: "Install, Bay 4", project: "Harbour depot refit", crew: "Crew A", at: "07:30", onSite: true },
+    { job: "1047", title: "Site survey", project: "Elm Street housing", crew: "Crew B", at: "09:00", onSite: true },
+    { job: "1051", title: "Inspection", project: "Civic library upgrade", crew: "Crew C", at: "13:00", onSite: false },
+    { job: "1053", title: "Handover walk", project: "Riverside clinic", crew: "Crew D", at: "15:30", onSite: false },
+  ],
+  due: [
+    { job: "1042", title: "Install, Bay 4", crew: "Crew A", by: "17:00", late: false },
+    { job: "1046", title: "Strip-out, Block A", crew: "Crew B", by: "yesterday", late: true },
+  ],
+  waiting: [
+    { id: "w1", title: "Daily report", about: "Install, Bay 4 · Ana Silva", age: "2h", open: "/approvals/r881" },
+    { id: "w2", title: "Job order JO-214", about: "Make good, Level 2", age: "5h", open: "/approvals/o214" },
+    { id: "w4", title: "Daily report", about: "Site survey · Tomás Reyes", age: "1d", open: "/approvals/r879" },
+  ],
+};
+
+const accepted: Order = { no: "JO-211", job: "Install, Bay 4", site: "Bay 4", crew: "Crew A", due: "2026-12-04", status: "accepted" };
+const designOrders: Order[] = [
+  accepted,
+  { no: "JO-212", job: "Strip-out, Block A", site: "Block A", crew: "Crew B", due: "2026-12-01", status: "accepted" },
+  { no: "JO-214", job: "Make good, Level 2", site: "Main hall", crew: "Crew C", due: "2026-12-10", status: "to approve" },
+  { no: "JO-215", job: "Install, Bay 6", site: "Bay 6", crew: "Crew A", due: "2026-12-10", status: "issued" },
+  { no: "JO-216", job: "Gatehouse repair", site: "Gatehouse", crew: null, due: "2026-12-08", status: "draft" },
+];
+const jo211 = { scope: "Fix the frames along the north wall of Bay 4 and leave the bay clear for the next crew.", days: "30 Nov to 4 Dec", equipment: ["Lift L-2", "Van V-1"], issued: "27 Nov", acceptedBy: "Ana Silva" };
+const ordersData: Data["orders"] = (picked) => ({ orders: designOrders, picked: picked === "JO-211" ? { ...accepted, ...jo211 } : null });
+
+const designApprovals: Approvals = {
+  waiting: [
+    {
+      id: "r881",
+      kind: "report",
+      title: "Daily report · Install, Bay 4",
+      subtitle: "Ana Silva · Tue 1 Dec",
+      facts: [
+        ["People", "3 · 22.5 h"],
+        ["Work done", "Frames on the north wall"],
+        ["Issues", "Rain 10:00 to 11:30"],
+        ["Photos", "2"],
+      ],
+    },
+    { id: "o214", kind: "order", title: "Job order JO-214 · Make good, Level 2", subtitle: "Priya Nair · for Crew C", facts: [["Days", "Thu 10 Dec"], ["Site", "Main hall"]] },
+  ],
+  decided: [
+    { id: "x1", title: "Daily report · Survey", note: "approved by you", when: "Mon", approved: true },
+    { id: "x2", title: "Daily report · Install, Bay 4", note: "returned: no photos", when: "Fri", approved: false },
+  ],
+};
+
+test("Today, Job orders and Approvals draw the design's empty screens with no data", async () => {
+  for (const [path, design] of [["/today", "today.empty.json"], ["/orders", "orders.empty.json"], ["/approvals", "approvals.empty.json"]] as const) {
+    assert.deepEqual(await drawn(path, {}), fixture(design), design);
+  }
+});
+
+test("Today draws the design's filled screen from its data and the pack's slot", async () => {
+  const got = await drawn("/today", { shell: () => filled, data: { today: () => designToday }, slots: pack("pack-today", "today.filled.json") });
+  assert.deepEqual(got, unfooted("today.filled.json"));
+});
+
+test("Job orders draw the design's filled screen with the picked order from the path", async () => {
+  const got = await drawn("/orders/JO-211", { shell: () => filled, data: { orders: ordersData }, slots: pack("pack-order", "orders.filled.json") });
+  assert.deepEqual(got, unfooted("orders.filled.json"));
+});
+
+test("Approvals draw the design's filled screen from what waits and what was decided", async () => {
+  assert.deepEqual(await drawn("/approvals", { shell: () => filled, data: { approvals: () => designApprovals } }), fixture("approvals.filled.json"));
+});
+
+test("the chips filter orders by status and approvals by kind", async () => {
+  const o: Openworks = { data: { orders: ordersData, approvals: () => designApprovals } };
+  const answer = await openworks(o).act({ action: "which", screen: "orders", values: { which: ["draft"] } }, "/orders");
+  assert.deepEqual(answer, { open: "/orders?which=draft" });
+  const table = (await drawn(String(answer.open), o)).blocks.find((b) => b.id === "orders");
+  assert.deepEqual(table?.type === "table" && table.rows.map((r) => r.id), ["JO-216"]);
+  const open = (await drawn("/orders", o)).blocks.find((b) => b.id === "orders");
+  assert.deepEqual(open?.type === "table" && open.rows.map((r) => r.id), ["JO-211", "JO-212", "JO-214", "JO-215", "JO-216"]);
+  const done = (await drawn("/orders?which=done", o)).blocks.find((b) => b.id === "orders");
+  assert.deepEqual(done?.type === "table" && done.rows, []);
+  const cards = (await drawn("/approvals?which=orders", o)).blocks.filter((b) => b.type === "card").map((b) => b.id);
+  assert.deepEqual(cards, ["o214"]);
+});
+
+test("Open setup goes to Setup and every other action reaches the host", async () => {
+  const seen: string[] = [];
+  const o: Openworks = { act: (a, path) => (seen.push(`${a.action} ${path}`), { toast: { title: "sent" } }) };
+  assert.deepEqual(await openworks(o).act({ action: "open-setup", screen: "today" }, "/today"), { open: "/setup" });
+  assert.deepEqual(await openworks(o).act({ action: "approve", screen: "approvals", block: "r881-ok" }, "/approvals"), { toast: { title: "sent" } });
+  assert.deepEqual(seen, ["approve /approvals"]);
 });

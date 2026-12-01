@@ -1,0 +1,336 @@
+import type { Block, Tone } from "@jirathip-dev/blocks";
+import type { Fill, Page } from "./shell.ts";
+
+export type Day = string;
+
+export type Crew = { id: string; name: string; lead: string; size: number };
+
+export type Status = "planned" | "on site" | "behind" | "done";
+
+export type Job = { id: string; title: string; project: string; site: string; crew: string | null; start: Day; end: Day; status: Status; done: number; mark?: Tone };
+
+export type Stage = "plan" | "order" | "site" | "report" | "ok";
+
+export type Hours = { person: string; day: Day; hours: number };
+
+export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[] };
+
+export type Plan = { from: Day; to: Day; off: Day[]; crews: Crew[]; sites: string[]; jobs: Job[]; open?: Opened };
+
+export type Ask = { view: "timeline"; panel?: "new" | { job: string } } | { view: "month"; day?: Day } | { view: "table" };
+
+export type Planning = (ask: Ask) => Plan | Promise<Plan>;
+
+const DAY = 86_400_000;
+const at = (d: Day) => Date.parse(`${d}T00:00:00Z`);
+const day = (t: number): Day => new Date(t).toISOString().slice(0, 10);
+const span = (from: Day, to: Day): Day[] => Array.from({ length: (at(to) - at(from)) / DAY + 1 }, (_, i) => day(at(from) + i * DAY));
+const part = (d: Day, o: Intl.DateTimeFormatOptions) => new Date(at(d)).toLocaleDateString("en-GB", { timeZone: "UTC", ...o });
+const short = (d: Day) => part(d, { day: "numeric", month: "short" });
+const weekday = (d: Day) => part(d, { weekday: "short" });
+const days = (start: Day, end: Day) => (start === end ? short(start) : `${short(start)} to ${short(end)}`);
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const hours = (n: number) => `${n} h`;
+const covers = (j: Job, d: Day) => j.start <= d && d <= j.end;
+const columns = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+const views = [
+  { value: "timeline", label: "Timeline" },
+  { value: "month", label: "Month" },
+  { value: "table", label: "Table" },
+];
+const chips = (view: Ask["view"]): Block => ({
+  type: "chips",
+  id: "view",
+  name: "view",
+  action: "view",
+  options: views,
+  selected: [view],
+});
+
+const status: Record<Status | "no crew", Tone> = { planned: "info", "on site": "working", behind: "warn", done: "ok", "no crew": "bad" };
+const standing = (j: Job): Status | "no crew" => (j.crew === null && j.status !== "done" ? "no crew" : j.status);
+const shade = (j: Job): Tone | undefined => j.mark ?? (standing(j) === "planned" || standing(j) === "on site" ? undefined : status[standing(j)]);
+
+const bar = (j: Job) => {
+  const tone = shade(j);
+  return { id: j.id, start: j.start, end: j.end, label: j.title, ...(j.done > 0 ? { progress: j.done } : {}), ...(tone ? { tone } : {}), ...(j.status === "done" ? { fixed: true } : {}) };
+};
+
+const timeline = (p: Plan): Block => {
+  const shown = p.jobs.filter((j) => j.start <= p.to && j.end >= p.from);
+  const free = shown.filter((j) => j.crew === null);
+  const off = p.off.filter((d) => p.from <= d && d <= p.to);
+  const named = off.map((d) => `${weekday(d)} ${short(d)}`);
+  const holiday = named.length ? ` · ${named.join(", ")} ${named.length === 1 ? "is a holiday" : "are holidays"}` : "";
+  const gesture = { action: "schedule", name: "bar" };
+  return {
+    type: "timeline",
+    id: "plan",
+    title: `${days(p.from, p.to)}${holiday}`,
+    from: p.from,
+    to: p.to,
+    off,
+    tracks: p.crews.length
+      ? [
+          ...p.crews.map((c) => ({ id: c.id, title: c.name, subtitle: `${c.lead} · ${c.size}`, bars: shown.filter((j) => j.crew === c.id).map(bar) })),
+          { id: "un", title: "Unassigned", subtitle: count(free.length, "job"), bars: free.map(bar) },
+        ]
+      : [],
+    empty: "No crews yet, so nothing to plan. Add a crew, then drag across its row to plan a job.",
+    move: gesture,
+    stretch: gesture,
+    draw: gesture,
+  };
+};
+
+const figures = (p: Plan): Block => {
+  const free = p.jobs.filter((j) => j.crew === null).length;
+  const booked = p.crews.filter((c) => p.jobs.some((j) => j.crew === c.id)).length;
+  return {
+    type: "stat",
+    id: "figures",
+    items: [
+      { label: "jobs", value: p.jobs.length },
+      { label: "unassigned", value: free, ...(free ? { tone: "bad" as const } : {}) },
+      { label: "crews booked", value: `${booked} of ${p.crews.length}` },
+    ],
+  };
+};
+
+const fact = (id: string, title: string, value: string, extra = {}) => ({ type: "row" as const, id, title, value, ...extra });
+
+const form = (p: Plan): Block => ({
+  type: "section",
+  id: "job",
+  header: "New job",
+  side: true,
+  blocks: [
+    {
+      type: "form",
+      id: "job-form",
+      action: "create-job",
+      fields: [
+        { type: "text", name: "title", label: "Job", value: "", placeholder: "What is to be done" },
+        { type: "picker", name: "site", label: "Site", options: ["Pick a site", ...p.sites], value: "Pick a site" },
+        { type: "picker", name: "crew", label: "Crew", options: ["Pick a crew", ...p.crews.map((c) => c.name)], value: "Pick a crew" },
+        { type: "text", name: "start", label: "Start", value: "", placeholder: "day" },
+        { type: "text", name: "end", label: "End", value: "", placeholder: "day" },
+      ],
+    },
+    { type: "button", id: "plan-job", label: "Plan job", action: "create-job", style: "primary" },
+    { type: "text", id: "job-hint", markdown: "Equipment, orders, reports and hours appear here once the job is planned." },
+  ],
+});
+
+const stages: { id: Stage; label: string }[] = [
+  { id: "plan", label: "Planned" },
+  { id: "order", label: "Ordered" },
+  { id: "site", label: "On site" },
+  { id: "report", label: "Reported" },
+  { id: "ok", label: "Approved" },
+];
+
+const facts = (p: Plan, o: Opened, fill: Fill): Block => {
+  const j = o.job;
+  const crew = p.crews.find((c) => c.id === j.crew);
+  const subs: Partial<Record<Stage, string>> = { ...(o.order ? { order: o.order } : {}), ...(o.since ? { site: `since ${weekday(o.since)}` } : {}) };
+  return {
+    type: "section",
+    id: "job",
+    header: j.title,
+    side: true,
+    blocks: [
+      { type: "steps", id: "job-steps", current: o.stage, steps: stages.map((s) => ({ ...s, ...(subs[s.id] ? { sub: subs[s.id] } : {}) })) },
+      {
+        type: "list",
+        id: "job-facts",
+        rows: [
+          fact("f1", "Project", j.project),
+          fact("f2", "Site", j.site),
+          fact("f3", "Crew", crew ? `${crew.name} · ${crew.size}` : "Unassigned"),
+          fact("f4", "Days", days(j.start, j.end)),
+          fact("f5", "Equipment", o.equipment.join(", ") || "None"),
+          fact("f6", "Reports", `${o.reports} of ${span(j.start, j.end).length}`, { tap: { open: `/jobs/${j.id}/reports` }, accessory: "chevron" }),
+        ],
+      },
+      ...fill("pack-job"),
+      { type: "button", id: "open-order", label: "Open job order", action: "open-order" },
+      { type: "button", id: "edit-job", label: "Edit job", action: "edit-job", style: "primary" },
+    ],
+  };
+};
+
+const sum = (hs: Hours[]) => hs.reduce((n, h) => n + h.hours, 0);
+
+const worked = (p: Plan, o: Opened): Block => {
+  const dates = span(o.job.start, o.job.end);
+  const used = sum(o.hours);
+  const left = o.planned - used;
+  const size = p.crews.find((c) => c.id === o.job.crew)?.size ?? 1;
+  const people = [...new Set(o.hours.map((h) => h.person))];
+  return {
+    type: "section",
+    id: "hours",
+    header: "Hours",
+    side: true,
+    blocks: [
+      {
+        type: "stat",
+        id: "hours-figures",
+        items: [
+          { label: "planned, person-hours", value: hours(o.planned) },
+          { label: "used", value: hours(used) },
+          { label: "left", value: hours(left), tone: left < 0 ? "bad" : "ok" },
+        ],
+      },
+      {
+        type: "chart",
+        id: "hours-days",
+        chart: "combo",
+        title: "Person-hours by day",
+        format: "count",
+        x: dates.map((d) => `${weekday(d)} ${Number(d.slice(8))}`),
+        series: [
+          { name: "used", as: "bar", values: dates.map((d) => sum(o.hours.filter((h) => h.day === d))) },
+          { name: "planned", as: "line", dash: true, tone: "mute", values: dates.map(() => o.planned / dates.length) },
+        ],
+      },
+      {
+        type: "section",
+        id: "hours-people",
+        header: "By person",
+        blocks: [
+          {
+            type: "list",
+            id: "hours-people-rows",
+            rows: people.map((name, i) => {
+              const mine = o.hours.filter((h) => h.person === name);
+              return { type: "row", id: `hp${i + 1}`, title: name, subtitle: count(new Set(mine.map((h) => h.day)).size, "day"), value: `${sum(mine)} of ${hours(o.planned / size)}` };
+            }),
+          },
+        ],
+      },
+    ],
+  };
+};
+
+const weeks = (from: Day): { name: string; days: Day[] }[] => {
+  const first = `${from.slice(0, 8)}01`;
+  const next = new Date(at(first));
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const last = day(next.getTime() - DAY);
+  const monday = day(at(first) - ((new Date(at(first)).getUTCDay() + 6) % 7) * DAY);
+  const sunday = day(at(last) + ((7 - new Date(at(last)).getUTCDay()) % 7) * DAY);
+  const all = span(monday, sunday);
+  return Array.from({ length: all.length / 7 }, (_, i) => ({ name: short(day(at(monday) + i * 7 * DAY)), days: all.slice(i * 7, i * 7 + 7) }));
+};
+
+export const picked = (from: Day, row: string, column: string): Day | undefined => weeks(from).find((w) => w.name === row)?.days[columns.indexOf(column)];
+
+const load = (n: number) => ({ value: n, label: String(n) });
+
+const month = (p: Plan, pick?: Day): Block[] => {
+  const shown = pick ?? p.from;
+  const title = `${part(shown, { month: "long", year: "numeric" })}: jobs a day`;
+  const on = pick ? p.jobs.filter((j) => covers(j, pick)) : [];
+  const grid = p.jobs.length
+    ? {
+        grid: weeks(shown).map((w) => ({ name: w.name, cells: w.days.map((d) => (p.off.includes(d) ? { label: "off" } : load(p.jobs.filter((j) => covers(j, d)).length))) })),
+        scale: { min: 0, max: p.crews.length + 1 },
+        ...(pick ? { selected: { row: weeks(shown).find((w) => w.days.includes(pick))?.name ?? "", column: weekday(pick) } } : {}),
+        tap: { action: "pick-day" },
+      }
+    : { grid: [], empty: "No jobs this month." };
+  return [
+    { type: "heat", id: "month", title, columns, ...grid },
+    {
+      type: "section",
+      id: "day",
+      header: pick ? `${weekday(pick)} ${short(pick)} · ${count(on.length, "job")}` : "This month",
+      side: true,
+      blocks: pick
+        ? [
+            {
+              type: "list",
+              id: "day-rows",
+              rows: on.map((j, i) => ({
+                type: "row",
+                id: `m${i + 1}`,
+                title: j.title,
+                subtitle: p.crews.find((c) => c.id === j.crew)?.name ?? "Unassigned",
+                value: count(span(j.start, j.end).length, "day"),
+                tap: { open: `/jobs/${j.id}` },
+              })),
+            },
+          ]
+        : [
+            { type: "list", id: "day-rows", rows: [] },
+            { type: "text", id: "day-none", markdown: "Pick a day to see its jobs." },
+          ],
+    },
+  ];
+};
+
+const tableColumns = [
+  { id: "job", label: "Job", kind: "text", phone: "title", width: 20 },
+  { id: "project", label: "Project", kind: "text", phone: "meta" },
+  { id: "site", label: "Site", kind: "text", phone: "hide" },
+  { id: "crew", label: "Crew", kind: "text", phone: "value" },
+  { id: "start", label: "Start", kind: "date", phone: "hide" },
+  { id: "end", label: "End", kind: "date", phone: "hide" },
+  { id: "status", label: "Status", kind: "tone", phone: "tag" },
+  { id: "done", label: "Done", kind: "bar", unit: "%", digits: 0, max: 100, phone: "hide" },
+] as const;
+
+const table = (p: Plan): Block => ({
+  type: "table",
+  id: "jobs",
+  title: "Jobs",
+  columns: [...tableColumns],
+  rows: p.jobs.map((j) => ({
+    id: j.id,
+    cells: {
+      job: j.title,
+      project: j.project,
+      site: j.site,
+      crew: p.crews.find((c) => c.id === j.crew)?.name ?? "",
+      start: j.start,
+      end: j.end,
+      status: { text: standing(j), tone: status[standing(j)] },
+      done: j.done,
+    },
+    tap: { open: `/jobs/${j.id}` },
+  })),
+  filter: true,
+  ...(p.jobs.length
+    ? {
+        sort: { by: "start", dir: "asc" as const },
+        select: {
+          actions: [
+            { action: "assign", label: "assign crew" },
+            { action: "shift", label: "move days" },
+          ],
+        },
+        export: ["csv" as const, "xlsx" as const],
+      }
+    : { empty: "No jobs yet. Plan one on the timeline, or import them from a spreadsheet." }),
+});
+
+export const asked = (rest: string[]): Ask => {
+  const [view, arg] = rest;
+  if (view === "month") return arg && /^\d{4}-\d{2}-\d{2}$/.test(arg) ? { view, day: arg } : { view };
+  if (view === "table") return { view };
+  if (view === "new") return { view: "timeline", panel: "new" };
+  if (view === "job" && arg) return { view: "timeline", panel: { job: arg } };
+  return { view: "timeline" };
+};
+
+export const planner = (ask: Ask, p: Plan, fill: Fill): Page => {
+  const actions = [{ action: "new-job", label: "New job" }];
+  if (ask.view === "month") return { id: "planner-month", actions, blocks: [chips("month"), ...month(p, ask.day)] };
+  if (ask.view === "table") return { id: "planner-table", actions, blocks: [chips("table"), table(p)] };
+  if (ask.panel === "new") return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), form(p)] };
+  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open)] };
+  return { actions, blocks: [chips("timeline"), figures(p), timeline(p)] };
+};
