@@ -3,13 +3,14 @@ import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blo
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
 import { projects, type Projects } from "./projects.ts";
 import { theme } from "./theme.ts";
+import { crew, type Crews } from "./crew.ts";
 
 export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
-  read?: { projects?: (picked: string | null) => Projects | Promise<Projects> };
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews> };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -20,7 +21,7 @@ const destination = (path: string): Destination => destinations.find((d) => d.id
 
 const blank: Screen = () => ({ blocks: [] });
 
-const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects) });
+const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects), crew: crew(o.read?.crew) });
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
