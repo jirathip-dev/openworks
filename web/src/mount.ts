@@ -1,28 +1,32 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
+import { projects, type Projects } from "./projects.ts";
 import { theme } from "./theme.ts";
-import { crew } from "./crew.ts";
+import { crew, type Crews } from "./crew.ts";
 
 export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews> };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
 
-const destination = (path: string): Destination => destinations.find((d) => d.id === path.replace(/^[#/]/, ""))?.id ?? "today";
+const parts = (path: string) => path.replace(/^[#/]/, "").split("/");
+
+const destination = (path: string): Destination => destinations.find((d) => d.id === parts(path)[0])?.id ?? "today";
 
 const blank: Screen = () => ({ blocks: [] });
 
-const defaults: Partial<Record<Destination, Screen>> = { crew: crew() };
+const defaults = (o: Openworks): Partial<Record<Destination, Screen>> => ({ projects: projects(o.read?.projects), crew: crew(o.read?.crew) });
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
     const at = destination(path);
-    const page = await (o.screens?.[at] ?? defaults[at] ?? blank)(filler(o.slots ?? {}));
+    const page = await (o.screens?.[at] ?? defaults(o)[at] ?? blank)(filler(o.slots ?? {}), parts(path)[1] || null);
     return frame(at, (await o.shell?.()) ?? { org: null, waiting: 0 }, page);
   },
   act: (a, path) => o.act?.(a, path) ?? {},
