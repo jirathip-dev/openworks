@@ -25,7 +25,7 @@ export type Slots = Partial<Record<SlotName, Filler[]>>;
 
 export type Fill = (slot: SlotName) => Block[];
 
-export type Page = { title?: string; actions?: Act[]; blocks: Block[] };
+export type Page = { id?: string; title?: string; actions?: Act[]; blocks: Block[] };
 
 export type Screen = (fill: Fill, id: string | null) => Page | Promise<Page>;
 
@@ -55,7 +55,7 @@ export const frame = (at: Destination, shell: Shell, page: Page): Block => {
   const d = destinations.find((l) => l.id === at) ?? foot;
   return {
     type: "screen",
-    id: d.screen,
+    id: page.id ?? d.screen,
     title: page.title ?? d.title,
     ...(page.actions?.length ? { actions: page.actions } : {}),
     blocks: [nav(at, shell), ...page.blocks],

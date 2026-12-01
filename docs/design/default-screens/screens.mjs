@@ -237,7 +237,7 @@ const jobFields = (v) => [
 
 const jobHours = section("hours", "Hours", [
   tiles("hours-figures", [
-    { label: "budget, person-hours", value: "160 h" },
+    { label: "planned, person-hours", value: "160 h" },
     { label: "used", value: "84.5 h" },
     { label: "left", value: "75.5 h", tone: "ok" },
   ]),
@@ -250,7 +250,7 @@ const jobHours = section("hours", "Hours", [
     x: ["Mon 30", "Tue 1", "Wed 2", "Thu 3", "Fri 4"],
     series: [
       { name: "used", as: "bar", values: [31, 22.5, 31, 0, 0] },
-      { name: "budget", as: "line", dash: true, tone: "mute", values: [32, 32, 32, 32, 32] },
+      { name: "planned", as: "line", dash: true, tone: "mute", values: [32, 32, 32, 32, 32] },
     ],
   },
   section("hours-people", "By person", [

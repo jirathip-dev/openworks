@@ -369,7 +369,7 @@
           "id": "hours-figures",
           "items": [
             {
-              "label": "budget, person-hours",
+              "label": "planned, person-hours",
               "value": "160 h"
             },
             {
@@ -409,7 +409,7 @@
               ]
             },
             {
-              "name": "budget",
+              "name": "planned",
               "as": "line",
               "dash": true,
               "tone": "mute",
