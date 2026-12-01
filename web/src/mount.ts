@@ -5,6 +5,7 @@ import { orders, which, type Orders } from "./orders.ts";
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
 import { projects, type Projects } from "./projects.ts";
 import { theme } from "./theme.ts";
+import { crew, type Crews } from "./crew.ts";
 import { quiet, today, type Today } from "./today.ts";
 
 export type Data = {
@@ -19,7 +20,7 @@ export type Openworks = {
   slots?: Slots;
   data?: Data;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
-  read?: { projects?: (picked: string | null) => Projects | Promise<Projects> };
+  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews> };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -43,6 +44,7 @@ const builtIn = (o: Openworks, shell: Shell, p: Place): Partial<Record<Destinati
   orders: async (fill) => orders((await o.data?.orders?.(p.picked)) ?? { orders: [], picked: null }, one(which, p.which, "open"), fill),
   approvals: async () => approvals((await o.data?.approvals?.()) ?? { waiting: [], decided: [] }, one(kinds, p.which, "all")),
   projects: projects(o.read?.projects),
+  crew: crew(o.read?.crew),
 });
 
 export const openworks = (o: Openworks): Local => ({
