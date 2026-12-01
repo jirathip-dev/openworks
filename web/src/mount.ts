@@ -1,5 +1,6 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
+import { report, type DailyReport } from "./report.ts";
 import { approvals, kinds, type Approvals } from "./approvals.ts";
 import { orders, which, type Orders } from "./orders.ts";
 import { asked, picked, planner, type Planning } from "./planner.ts";
@@ -19,6 +20,7 @@ export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
+  report?: () => DailyReport | Promise<DailyReport>;
   data?: Data;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
   read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews>; planner?: Planning };
@@ -67,6 +69,7 @@ const builtIn = (o: Openworks, shell: Shell, p: Place): Partial<Record<Destinati
   orders: async (fill) => orders((await o.data?.orders?.(p.picked)) ?? { orders: [], picked: null }, one(which, p.which, "open"), fill),
   approvals: async () => approvals((await o.data?.approvals?.()) ?? { waiting: [], decided: [] }, one(kinds, p.which, "all")),
   projects: projects(o.read?.projects),
+  ...(o.report ? { reports: report(o.report) } : {}),
   crew: crew(o.read?.crew),
   planner: async (fill) => {
     const ask = rest(p);
