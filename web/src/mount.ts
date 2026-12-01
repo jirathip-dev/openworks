@@ -2,6 +2,7 @@ import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
 import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
+import { crew } from "./crew.ts";
 
 export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
@@ -16,10 +17,12 @@ const destination = (path: string): Destination => destinations.find((d) => d.id
 
 const blank: Screen = () => ({ blocks: [] });
 
+const defaults: Partial<Record<Destination, Screen>> = { crew: crew() };
+
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
     const at = destination(path);
-    const page = await (o.screens?.[at] ?? blank)(filler(o.slots ?? {}));
+    const page = await (o.screens?.[at] ?? defaults[at] ?? blank)(filler(o.slots ?? {}));
     return frame(at, (await o.shell?.()) ?? { org: null, waiting: 0 }, page);
   },
   act: (a, path) => o.act?.(a, path) ?? {},
