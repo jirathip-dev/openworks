@@ -27,7 +27,7 @@ export type Fill = (slot: SlotName) => Block[];
 
 export type Page = { title?: string; actions?: Act[]; blocks: Block[] };
 
-export type Screen = (fill: Fill) => Page | Promise<Page>;
+export type Screen = (fill: Fill, id: string | null) => Page | Promise<Page>;
 
 export const filler =
   (slots: Slots): Fill =>
