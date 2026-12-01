@@ -1,0 +1,5 @@
+about = "the web package's node tests: the shell, mount's screens and slots, and the theme against the approved default-screens design"
+fix = "run the gate's command and fix the test it names"
+budget_secs = 120
+run = "{ test -d node_modules/@jirathip-dev/blocks || npm ci --no-audit --no-fund; } && node --test web/test/*.test.ts"
+leg = "surface"

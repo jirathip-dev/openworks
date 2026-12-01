@@ -9,4 +9,5 @@ sha2 = "the server: keeps API tokens only as their SHA-256 hash"
 ureq = "the server: HTTPS (rustls) to the OIDC issuer for its discovery document and keys"
 
 [npm]
+"@jirathip-dev/blocks" = "web: the renderer, shell and theme CSS writer that draw the default screens; pinned exactly (owner decision q4218)"
 typescript = "the type checker behind tsc --noEmit on web/"
