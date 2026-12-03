@@ -37,3 +37,24 @@ fn kind(path: &Path) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+/// The banner every page of the public demo shows.
+pub const BANNER: &str = r#"<div role="alert" style="background:#b00020;color:#fff;padding:8px;text-align:center;font:600 14px/1.4 system-ui,sans-serif">Public demo, do not enter real data</div>"#;
+
+/// Puts the demo banner at the top of a page's body; leaves an answer that is not a page as it is.
+pub fn banner(mut answer: Answer) -> Answer {
+    if !answer.kind.starts_with("text/html") {
+        return answer;
+    }
+    let at = answer
+        .body
+        .windows(5)
+        .position(|tag| tag.eq_ignore_ascii_case(b"<body"))
+        .and_then(|start| {
+            let rest = answer.body.get(start..)?;
+            rest.iter().position(|byte| *byte == b'>').map(|end| start + end + 1)
+        })
+        .unwrap_or(0);
+    answer.body.splice(at..at, BANNER.bytes());
+    answer
+}

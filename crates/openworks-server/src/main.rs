@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use openworks_server::{Issuer, Server, Store};
+use openworks_server::{Issuer, Mode, Server, Store};
 
 const USAGE: &str = "usage: openworks-server migrate | init <org name> <owner email> | serve";
 
@@ -56,8 +56,21 @@ fn run(words: &[&str]) -> Result<String, String> {
 }
 
 fn server(store: &Store) -> Result<Server<'_>, String> {
-    let issuer = Issuer::discover(&setting("OPENWORKS_ISSUER")?, &setting("OPENWORKS_CLIENT_ID")?)?;
-    Server::new(store, issuer, PathBuf::from(or("OPENWORKS_WEB", "web"))).map_err(|refused| format!("{refused:?}"))
+    let mode = match env::var("DEMO_MODE").as_deref() {
+        Err(env::VarError::NotPresent) => Mode::Issuer(Issuer::discover(
+            &setting("OPENWORKS_ISSUER")?,
+            &setting("OPENWORKS_CLIENT_ID")?,
+        )?),
+        Ok("1") if store.demo_seeded().map_err(|fail| fail.to_string())? => Mode::Demo,
+        Ok("1") => {
+            return Err(
+                "DEMO_MODE is set but this database holds no demo seed; refusing to start the public demo on it"
+                    .to_owned(),
+            );
+        }
+        _ => return Err("DEMO_MODE is 1 or unset".to_owned()),
+    };
+    Server::new(store, mode, PathBuf::from(or("OPENWORKS_WEB", "web"))).map_err(|refused| format!("{refused:?}"))
 }
 
 fn setting(name: &str) -> Result<String, String> {

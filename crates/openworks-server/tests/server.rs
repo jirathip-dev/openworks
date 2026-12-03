@@ -15,7 +15,7 @@ use issuer_double::{CLIENT, claims, signed, start};
 use openworks::Host;
 use openworks_core::{Id, Value};
 use openworks_server::http::{Answer, Asked};
-use openworks_server::{Gate, Issuer, Own, Server, Store};
+use openworks_server::{Gate, Issuer, Mode, Own, Server, Store, web};
 use serde_json::{Value as Json, json};
 
 const AUDITS: &str = "select count(*) from works.audit where org_id = $1";
@@ -42,6 +42,13 @@ fn json_of(answer: &Answer) -> Json {
 
 fn said(answer: &Answer) -> String {
     String::from_utf8(answer.body.clone()).unwrap()
+}
+
+fn bundle(name: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("index.html"), "<html><body><main></main></body></html>").unwrap();
+    root
 }
 
 fn trail(store: &Store, org: &Id) -> (Value, Value) {
@@ -194,9 +201,17 @@ fn a_person_signs_in_and_confirms_what_their_assistant_proposed() {
     store.migrate().unwrap();
     let issuer_url = start();
     let issuer = Issuer::discover(&issuer_url, CLIENT).unwrap();
-    let server = Server::new(&store, issuer, PathBuf::from("no-bundle")).unwrap();
+    let server = Server::new(&store, Mode::Issuer(issuer), bundle("live-bundle")).unwrap();
     let org = server.init("Test works", "owner@o.test").unwrap();
     assert_eq!(server.init("Again", "someone@o.test").unwrap(), org);
+    let demo = json!({"org": org.0, "email": "owner@o.test"}).to_string();
+    assert_eq!(ask(&server, "POST", "/auth/demo", "", &demo).status, 404);
+    for path in ["/", "/projects/p1"] {
+        assert!(
+            !said(&ask(&server, "GET", path, "", "")).contains(web::BANNER),
+            "{path}"
+        );
+    }
 
     let person = sign_in(&server, &store, &org, &issuer_url);
     let assistant = mint_assistant(&server, &person);

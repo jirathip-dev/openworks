@@ -9,6 +9,10 @@ create table if not exists server.tokens (
     created_at bigint not null
 );
 
+create table if not exists server.demo_seed (
+    seeded_at bigint not null
+);
+
 create table if not exists server.proposals (
     proposal_id text primary key,
     org_id text not null references works.orgs (org_id),

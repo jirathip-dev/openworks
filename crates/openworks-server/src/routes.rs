@@ -38,7 +38,7 @@ macro_rules! own_routes {
     };
 }
 
-own_routes!(Config, SignIn, Tokens, SignOut, OpenApi, Inbox, Close);
+own_routes!(Config, SignIn, Demo, Tokens, SignOut, OpenApi, Inbox, Close);
 
 impl Own {
     /// The method and path; a path ending in `/` takes any rest.
@@ -46,6 +46,7 @@ impl Own {
         match self {
             Self::Config => ("GET", "/auth/config"),
             Self::SignIn => ("POST", "/auth/sign-in"),
+            Self::Demo => ("POST", "/auth/demo"),
             Self::Tokens => ("POST", "/auth/tokens"),
             Self::SignOut => ("POST", "/auth/sign-out"),
             Self::OpenApi => ("GET", "/openapi.json"),
@@ -57,7 +58,7 @@ impl Own {
     /// Who may call it.
     pub const fn gate(self) -> Gate {
         match self {
-            Self::Config | Self::SignIn | Self::OpenApi => Gate::Anyone,
+            Self::Config | Self::SignIn | Self::Demo | Self::OpenApi => Gate::Anyone,
             Self::SignOut => Gate::Signed,
             Self::Tokens | Self::Inbox | Self::Close => Gate::Person,
         }

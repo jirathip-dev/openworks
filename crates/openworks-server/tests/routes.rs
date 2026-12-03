@@ -31,6 +31,7 @@ fn every_route_the_server_answers_itself_is_declared_with_who_may_call_it() {
         [
             (("GET", "/auth/config"), Gate::Anyone),
             (("POST", "/auth/sign-in"), Gate::Anyone),
+            (("POST", "/auth/demo"), Gate::Anyone),
             (("POST", "/auth/tokens"), Gate::Person),
             (("POST", "/auth/sign-out"), Gate::Signed),
             (("GET", "/openapi.json"), Gate::Anyone),

@@ -50,3 +50,24 @@ fn a_path_out_of_the_bundle_is_refused() {
 
     assert_eq!((answer.status, answer.body), (404, b"no such file".to_vec()));
 }
+
+#[test]
+fn the_demo_banner_tops_every_page_and_leaves_other_files_alone() {
+    let root = bundle("web-banner");
+    fs::write(
+        root.join("page.html"),
+        "<html><body class=\"app\"><main></main></body></html>",
+    )
+    .unwrap();
+
+    let screen = web::banner(web::file(&root, "/projects/p1"));
+    let page = web::banner(web::file(&root, "/page.html"));
+    let script = web::banner(web::file(&root, "/assets/app.js"));
+
+    assert_eq!(screen.body, format!("{}<main></main>", web::BANNER).into_bytes());
+    assert_eq!(
+        page.body,
+        format!("<html><body class=\"app\">{}<main></main></body></html>", web::BANNER).into_bytes()
+    );
+    assert_eq!(script.body, b"go()".to_vec());
+}

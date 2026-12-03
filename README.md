@@ -38,9 +38,15 @@ answers that org's id), then `openworks-server serve`. It reads `OPENWORKS_DATAB
 `OPENWORKS_CLIENT_ID` (any OIDC issuer), and optionally `OPENWORKS_ADDRESS` (`127.0.0.1:8080`), `OPENWORKS_WEB` (the
 web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECONDS` (`60`, how often due work runs).
 
+`DEMO_MODE=1` runs the public demo instead: it starts only on a database the demo seed marked (a row in
+`server.demo_seed`), needs no issuer, signs anyone in as a member by email, stores no files, shows a "Public demo, do not
+enter real data" banner on every page and limits each client to 120 requests a minute. Every operation's text body is
+capped at 1 MiB in any mode, files aside.
+
 | Request | What |
 |---|---|
 | `POST /auth/sign-in` | `{"id_token", "org"}`: an ID token from the issuer for a member's email; answers `{"token"}` |
+| `POST /auth/demo` | only with `DEMO_MODE=1`: `{"email", "org"}` of a member; answers `{"token"}` |
 | `POST /auth/tokens` | a token for the person's assistant: it may read, and its writes wait in the inbox |
 | `POST /auth/sign-out` | ends the token it is sent with |
 | `GET /inbox`, `POST /inbox/<id>/confirm`, `POST /inbox/<id>/decline` | the person's open proposals |
