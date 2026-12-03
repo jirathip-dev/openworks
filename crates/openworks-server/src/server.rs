@@ -7,13 +7,18 @@ use openworks::{Caller, Host, Offer, Openworks, Refused, Request, Via};
 use openworks_core::{Fail, Id, Role, Tx, Value};
 use serde_json::{Value as Json, json};
 
+use crate::demo::Limit;
 use crate::http::{self, Answer, Asked};
-use crate::issuer::Issuer;
+use crate::issuer::{Issuer, Signed};
 use crate::routes::{Gate, Own};
 use crate::store::Store;
 use crate::{tokens, web};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+const DEMO_REQUESTS: u32 = 120;
+
+const DEMO_WINDOW_MS: i64 = 60_000;
 
 const MEMBER: &str =
     "select role from works.members where org_id = $1 and (person_id = $2 or (person_id is null and email = $3))";
@@ -28,22 +33,33 @@ const CLOSE: &str = "update server.proposals set state = $4 where proposal_id = 
 
 const REOPEN: &str = "update server.proposals set state = 'open' where proposal_id = $1 and org_id = $2";
 
-/// The standalone server: the router over the store, the issuer people sign in with and the web bundle.
+/// How the server runs: signing people in through an OIDC issuer, or as the public demo.
+pub enum Mode {
+    Issuer(Issuer),
+    Demo,
+}
+
+/// The standalone server: the router over the store, how people sign in and the web bundle.
 pub struct Server<'a> {
     store: &'a Store,
     openworks: Openworks<&'a Store>,
-    issuer: Issuer,
+    mode: Mode,
     web: PathBuf,
+    limit: Limit,
 }
 
 impl<'a> Server<'a> {
-    /// Routes the core's operations over the store.
-    pub fn new(store: &'a Store, issuer: Issuer, web: PathBuf) -> Result<Self, Refused> {
+    /// Routes the core's operations over the store; as the public demo it stores no files.
+    pub fn new(store: &'a Store, mode: Mode, web: PathBuf) -> Result<Self, Refused> {
+        if matches!(mode, Mode::Demo) {
+            store.refuse_files();
+        }
         Ok(Self {
             store,
             openworks: Openworks::new(store).build()?,
-            issuer,
+            mode,
             web,
+            limit: Limit::new(DEMO_REQUESTS, DEMO_WINDOW_MS),
         })
     }
 
@@ -65,9 +81,12 @@ impl<'a> Server<'a> {
     /// Answers one request.
     pub fn answer(&self, asked: &Asked) -> Answer {
         let body = String::from_utf8_lossy(&asked.body);
-        let Some(own) = Own::find(&asked.method, &asked.path) else {
+        let demo = matches!(self.mode, Mode::Demo);
+        let own = Own::find(&asked.method, &asked.path).filter(|own| demo || *own != Own::Demo);
+        let Some(own) = own else {
             return match (asked.method.as_str(), asked.path.as_str()) {
                 ("POST", path) => self.route(asked, path, &body),
+                ("GET" | "HEAD", path) if demo => web::banner(web::file(&self.web, path)),
                 ("GET" | "HEAD", path) => web::file(&self.web, path),
                 _ => Answer::text(405, "not a method this server answers"),
             };
@@ -80,11 +99,8 @@ impl<'a> Server<'a> {
             return refused;
         }
         match (own, caller.as_ref()) {
-            (Own::Config, _) => Answer::json(
-                200,
-                json!({"issuer": self.issuer.url(), "client_id": self.issuer.client()}).to_string(),
-            ),
-            (Own::SignIn, _) => self.sign_in(&body),
+            (Own::Config, _) => Answer::json(200, self.config().to_string()),
+            (Own::SignIn | Own::Demo, _) => self.sign_in(own, &body),
             (Own::OpenApi, _) => Answer::json(200, self.openworks.openapi()),
             (Own::Tokens, Some(caller)) => self.mint(caller),
             (Own::SignOut, Some(caller)) => self.sign_out(caller, asked.bearer()),
@@ -122,6 +138,7 @@ impl<'a> Server<'a> {
             return;
         }
         let answer = match http::read(stream) {
+            Ok(asked) if self.limited(&asked, stream) => Answer::text(429, "too many requests, try again in a minute"),
             Ok(asked) => self.answer(&asked),
             Err(refused) => refused,
         };
@@ -130,12 +147,38 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn sign_in(&self, body: &str) -> Answer {
+    fn limited(&self, asked: &Asked, stream: &TcpStream) -> bool {
+        let client = asked
+            .header("fly-client-ip")
+            .map(str::to_owned)
+            .or_else(|| stream.peer_addr().ok().map(|peer| peer.ip().to_string()));
+        matches!(self.mode, Mode::Demo) && !self.limit.allows(&client.unwrap_or_default(), self.store.now())
+    }
+
+    fn config(&self) -> Json {
+        match &self.mode {
+            Mode::Issuer(issuer) => json!({"issuer": issuer.url(), "client_id": issuer.client()}),
+            Mode::Demo => json!({"demo": true}),
+        }
+    }
+
+    fn sign_in(&self, own: Own, body: &str) -> Answer {
         let Ok(asked) = serde_json::from_str::<Json>(body) else {
-            return Answer::text(400, "the body is a JSON object of id_token and org");
+            return Answer::text(
+                400,
+                "the body is a JSON object of org and id_token, or email on the demo",
+            );
         };
         let field = |name: &str| asked.get(name).and_then(Json::as_str).unwrap_or_default();
-        let signed = match self.issuer.check(field("id_token"), self.store.now() / 1000) {
+        let signed = match (&self.mode, own) {
+            (Mode::Issuer(issuer), Own::SignIn) => issuer.check(field("id_token"), self.store.now() / 1000),
+            (Mode::Demo, Own::Demo) => Ok(Signed {
+                subject: format!("demo:{}", field("email").trim().to_lowercase()),
+                email: field("email").to_owned(),
+            }),
+            _ => Err("this server signs in another way; see /auth/config".to_owned()),
+        };
+        let signed = match signed {
             Ok(signed) => signed,
             Err(why) => return Answer::text(401, &why),
         };

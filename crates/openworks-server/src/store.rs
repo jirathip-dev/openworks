@@ -13,6 +13,8 @@ use crate::tokens;
 
 const SCHEMA: &str = include_str!("server.sql");
 
+const DEMO_SEED: &str = "select count(*) from server.demo_seed";
+
 /// A host over one Postgres database and a folder of files, one transaction at a time.
 pub struct Store {
     client: RefCell<Client>,
@@ -21,7 +23,10 @@ pub struct Store {
     issued: Cell<u64>,
 }
 
-struct Folder(PathBuf);
+struct Folder {
+    root: PathBuf,
+    open: Cell<bool>,
+}
 
 struct Pg<'a, 'b>(&'a mut Transaction<'b>);
 
@@ -31,7 +36,10 @@ impl Store {
         let client = Client::connect(url, NoTls).map_err(stored)?;
         Ok(Self {
             client: RefCell::new(client),
-            files: Folder(files),
+            files: Folder {
+                root: files,
+                open: Cell::new(true),
+            },
             prefix: hex(&random::<8>()?),
             issued: Cell::new(0),
         })
@@ -52,6 +60,20 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    /// Whether the demo seed marked this database as the public demo's.
+    pub fn demo_seeded(&self) -> Result<bool, Fail> {
+        let mut rows = Vec::new();
+        self.transact(&mut |tx| {
+            rows = tx.run(DEMO_SEED, &[])?;
+            Ok(())
+        })?;
+        Ok(matches!(rows.first().map(Vec::as_slice), Some([Value::Int(count)]) if *count > 0))
+    }
+
+    pub(crate) fn refuse_files(&self) {
+        self.files.open.set(false);
     }
 }
 
@@ -116,12 +138,15 @@ impl Tx for Pg<'_, '_> {
 
 impl Files for Folder {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<(), Fail> {
-        std::fs::create_dir_all(&self.0).map_err(stored)?;
-        std::fs::write(self.0.join(hex(key.as_bytes())), bytes).map_err(stored)
+        if !self.open.get() {
+            return Err(Fail::Invalid("storing files is off on the public demo".to_owned()));
+        }
+        std::fs::create_dir_all(&self.root).map_err(stored)?;
+        std::fs::write(self.root.join(hex(key.as_bytes())), bytes).map_err(stored)
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Fail> {
-        match std::fs::read(self.0.join(hex(key.as_bytes()))) {
+        match std::fs::read(self.root.join(hex(key.as_bytes()))) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(stored(error)),

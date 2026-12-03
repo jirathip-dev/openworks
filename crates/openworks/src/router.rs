@@ -16,6 +16,8 @@ mod series;
 
 const AFTER_COMMIT_ATTEMPTS: usize = 3;
 
+const TEXT_LIMIT: usize = 1024 * 1024;
+
 /// The person a credential signs in, by the host's id and email, the org they act for and who acts for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
@@ -256,6 +258,9 @@ impl<H: Host> Openworks<H> {
         };
         if route.reach == Reach::Off {
             return answer(404, "no such operation");
+        }
+        if request.body.len() > TEXT_LIMIT && !route.declaration.queries().contains(&openworks_db::attachments::ADD) {
+            return answer(413, &format!("a text body holds at most {TEXT_LIMIT} bytes"));
         }
         let Some(mut caller) = self.host.who(&request.credential) else {
             return answer(401, "sign in");

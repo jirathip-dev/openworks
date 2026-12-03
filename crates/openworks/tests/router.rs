@@ -429,3 +429,25 @@ fn the_openapi_document_names_every_route_with_its_word_and_types_ext() {
         r#""orgs":{"type":"object","properties":{"id":{"type":"string"},"ext":{"type":"object","properties":{}}}}"#;
     assert!(document.contains(orgs), "{document}");
 }
+
+#[test]
+fn a_text_body_over_the_cap_is_refused_but_a_file_is_not() {
+    let host: TestHost = TestHost::default();
+    let openworks = staffed(&host, Some(notes()));
+    let over = "a".repeat(1024 * 1024 + 1);
+
+    let refused = call(&openworks, "/notes/add", OWNER, &over);
+    assert_eq!(refused.status, 413, "{}", refused.body);
+    assert_eq!(host.count(NOTE), 0);
+
+    let filed = send(
+        &openworks,
+        "/files/attach",
+        OWNER,
+        Some("k"),
+        &format!("tag\nname\n{over}"),
+    );
+    assert_eq!(filed.status, 200, "{}", filed.body);
+    assert_eq!(call(&openworks, "/notes/add", OWNER, &over[1..]).status, 200);
+    assert_eq!(host.count(NOTE), 1);
+}
