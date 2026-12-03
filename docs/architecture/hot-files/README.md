@@ -17,11 +17,11 @@ A new area, say visits, is five new files and no edit to a shared one.
 
 | New file | Holds | Read as |
 |---|---|---|
-| `migrations/0009_visits.sql` | its tables | `openworks_db::MIGRATIONS` |
-| `crates/openworks-db/src/queries/visits.rs` | its SQL | `openworks_db::visits::LIST` |
-| `crates/openworks-core/src/visit.rs` | its rules, if it has any | `openworks_core::VisitStatus` |
-| `crates/openworks/src/areas/visits.rs` | its operations and its mount | `/visits/list` |
-| `crates/openworks/tests/visits.rs` | its tests | a test target of its own |
+| migrations/0009_visits.sql | its tables | `openworks_db::MIGRATIONS` |
+| crates/openworks-db/src/queries/visits.rs | its SQL | `openworks_db::visits::LIST` |
+| crates/openworks-core/src/visit.rs | its rules, if it has any | `openworks_core::VisitStatus` |
+| crates/openworks/src/areas/visits.rs | its operations and its mount | `/visits/list` |
+| crates/openworks/tests/visits.rs | its tests | a test target of its own |
 
 The queries file is the body of today's `pub mod visits { … }`, one indent less:
 
