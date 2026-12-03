@@ -38,6 +38,10 @@ glob = "*.rs"
 [comments]
 policy = "strict"
 
+[docs]
+paths = ["docs/**/*.md", "README.md"]
+watch = ["crates/openworks-server/src/routes.rs", "crates/openworks-server/src/main.rs"]
+
 [[layer]]
 name = "core"
 paths = ["crates/openworks-core/src/**"]
