@@ -120,7 +120,7 @@ fn exchange(address: &str, method: &str, path: &str, token: &str, body: &str) ->
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nIdempotency-Key: {path} {body}\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nIdempotency-Key: {path}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -139,6 +139,45 @@ fn write(store: &Store, statements: &[(&'static str, &[Value])]) {
             Ok(())
         })
         .unwrap();
+}
+
+fn seed_demo(store: &Store) -> String {
+    let org = store.id().0;
+    let owner = ["owner@demo.test", "owner"].map(|text| Value::Text(text.to_owned()));
+    let [email, role] = owner;
+    let id = Value::Text(org.clone());
+    write(
+        store,
+        &[
+            (MARK, &[]),
+            (DEMO_ORG, std::slice::from_ref(&id)),
+            (openworks_db::members::SET, &[id.clone(), email, role]),
+        ],
+    );
+    org
+}
+
+fn serve_demo(url: &str, issuer: &str) -> (Child, String) {
+    let bundle = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("demo-bundle");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("index.html"), "<html><body><main></main></body></html>").unwrap();
+    let mut serving = server(&["serve"], Some(url), issuer)
+        .env("DEMO_MODE", "1")
+        .env("OPENWORKS_WEB", &bundle)
+        .env("OPENWORKS_ADDRESS", "127.0.0.1:0")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let address = address_of(&mut serving);
+    (serving, address)
+}
+
+fn demo_token(address: &str, org: &str) -> String {
+    let body = serde_json::json!({"org": org, "email": "owner@demo.test"}).to_string();
+    let (status, said) = exchange(address, "POST", "/auth/demo", "", &body);
+    assert_eq!(status, 200, "{said}");
+    let token: serde_json::Value = serde_json::from_str(&said).unwrap();
+    token["token"].as_str().unwrap().to_owned()
 }
 
 #[test]
@@ -161,50 +200,11 @@ fn the_public_demo_starts_only_on_the_demo_seed_and_strips_what_a_stranger_could
         "DEMO_MODE is set but this database holds no demo seed; refusing to start the public demo on it"
     );
 
-    let org = Value::Text((&store).id().0);
-    let owner = [
-        org.clone(),
-        Value::Text("owner@demo.test".to_owned()),
-        Value::Text("owner".to_owned()),
-    ];
-    write(
-        &store,
-        &[
-            (MARK, &[]),
-            (DEMO_ORG, std::slice::from_ref(&org)),
-            (openworks_db::members::SET, &owner),
-        ],
-    );
-    let bundle = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("demo-bundle");
-    std::fs::create_dir_all(&bundle).unwrap();
-    std::fs::write(bundle.join("index.html"), "<html><body><main></main></body></html>").unwrap();
-    let mut serving = server(&["serve"], Some(&url), unreachable_issuer)
-        .env("DEMO_MODE", "1")
-        .env("OPENWORKS_WEB", &bundle)
-        .env("OPENWORKS_ADDRESS", "127.0.0.1:0")
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let address = address_of(&mut serving);
-    let Value::Text(org) = org else { panic!() };
-
+    let org = seed_demo(&store);
+    let (mut serving, address) = serve_demo(&url, unreachable_issuer);
     let config = exchange(&address, "GET", "/auth/config", "", "");
-    let signed_in = exchange(
-        &address,
-        "POST",
-        "/auth/demo",
-        "",
-        &serde_json::json!({"org": org, "email": "owner@demo.test"}).to_string(),
-    );
-    assert_eq!(signed_in.0, 200, "{}", signed_in.1);
-    let token: serde_json::Value = serde_json::from_str(&signed_in.1).unwrap();
-    let upload = exchange(
-        &address,
-        "POST",
-        "/files/attach",
-        token["token"].as_str().unwrap(),
-        "photos\nsite.txt\nhello",
-    );
+    let token = demo_token(&address, &org);
+    let upload = exchange(&address, "POST", "/files/attach", &token, "photos\nsite.txt\nhello");
     let pages = ["/", "/projects/p1"].map(|path| exchange(&address, "GET", path, "", ""));
     let burst: Vec<u16> = (0..120)
         .map(|_| exchange(&address, "GET", "/auth/config", "", "").0)
