@@ -1,0 +1,10 @@
+{
+  "files.attach": {
+    "about": "a file was stored; the body is a JSON object of the stored file, never its content: its id, its name, its type (the name's extension in lower case, empty when it has none) and its size in bytes",
+    "fields": ["id", "name", "type", "size"]
+  },
+  "daily_reports.photo_add": {
+    "about": "a photo was added to a daily report; the body is a JSON object of the stored file, never its content: its id, its name, its type (the name's extension in lower case, empty when it has none) and its size in bytes",
+    "fields": ["id", "name", "type", "size"]
+  }
+}

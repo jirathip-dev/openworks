@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use openworks_core::{
@@ -209,10 +210,7 @@ impl<H: Host> Openworks<H> {
             self.host.transact(&mut |tx| {
                 for row in tx.run(openworks_db::orgs::ALL, &[])? {
                     if let Some(Value::Text(org)) = row.first() {
-                        let mut declared = Declared {
-                            tx: &mut *tx,
-                            queries: job.queries,
-                        };
+                        let mut declared = Declared::new(&mut *tx, job.queries);
                         (job.run)(&Id(org.clone()), &mut declared, now)?;
                     }
                 }
@@ -352,7 +350,7 @@ impl<H: Host> Openworks<H> {
             if who.role.grants(declaration.needs()).is_none() {
                 return Err(Fail::Needs(declaration.needs()));
             }
-            let change = Change {
+            let mut change = Change {
                 org: who.org.clone(),
                 person: who.person.clone(),
                 operation: format!("{}.{}", route.key, declaration.name()),
@@ -374,7 +372,7 @@ impl<H: Host> Openworks<H> {
                 files: self.host.files(),
                 approvals: &self.approvals,
             };
-            let answer = self.run(declaration, &call, tx)?;
+            let answer = self.run(declaration, &call, tx, &mut change.body)?;
             if changes {
                 self.trail(tx, &change)?;
                 if let Some(key) = key {
@@ -391,20 +389,32 @@ impl<H: Host> Openworks<H> {
         answered.ok_or_else(|| Fail::Store("the transaction ran no work".to_owned()))
     }
 
-    fn run(&self, declaration: &Declaration, call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    fn run(&self, declaration: &Declaration, call: &Call, tx: &mut dyn Tx, event: &mut String) -> Result<String, Fail> {
         let queries = declaration.queries();
         match declaration.handler() {
             Handler::Closed(run) => run(call.who, call.body),
-            Handler::Store(run) => run(call, &mut Declared { tx, queries }),
+            Handler::Store(run) => {
+                let sent = Sent {
+                    files: call.files,
+                    body: call.body,
+                    stored: Cell::new(false),
+                };
+                let mut declared = Declared::new(tx, queries);
+                let answer = run(&Call { files: &sent, ..*call }, &mut declared);
+                if let Some(file) = declared.stored.filter(|_| sent.stored.get()) {
+                    *event = file;
+                }
+                answer
+            }
             Handler::List(record, run) => {
-                let records = run(call.who, &mut Declared { tx: &mut *tx, queries }, call.body)?;
+                let records = run(call.who, &mut Declared::new(&mut *tx, queries), call.body)?;
                 let ids: Vec<Id> = records.iter().map(|record| record.id.clone()).collect();
                 let mut extended = Vec::new();
                 for extension in self.extensions.iter().filter(|extension| extension.record == record) {
                     let queries = extension.queries;
                     extended.push((
                         *extension,
-                        (extension.extend)(call.who, &mut Declared { tx: &mut *tx, queries }, &ids)?,
+                        (extension.extend)(call.who, &mut Declared::new(&mut *tx, queries), &ids)?,
                     ));
                 }
                 Ok(json::page(&records, &extended))
@@ -414,7 +424,7 @@ impl<H: Host> Openworks<H> {
 
     fn with_notifications(&self, call: &Call, tx: &mut dyn Tx, change: Change) -> Result<Vec<Change>, Fail> {
         let queries = crate::notifications::SYNC;
-        let items = crate::notifications::sync(call, &mut Declared { tx: &mut *tx, queries })?;
+        let items = crate::notifications::sync(call, &mut Declared::new(&mut *tx, queries))?;
         let mut changes = Vec::with_capacity(items.len() + 1);
         for body in items {
             let item = Change {
@@ -487,9 +497,38 @@ pub fn address(text: &str) -> Result<String, Fail> {
     }
 }
 
+struct Sent<'a> {
+    files: &'a dyn Files,
+    body: &'a str,
+    stored: Cell<bool>,
+}
+
+impl Files for Sent<'_> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), Fail> {
+        let sent = bytes.is_empty() || self.body.as_bytes().windows(bytes.len()).any(|window| window == bytes);
+        self.stored.set(self.stored.get() || sent);
+        self.files.put(key, bytes)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Fail> {
+        self.files.get(key)
+    }
+}
+
 struct Declared<'a> {
     tx: &'a mut dyn Tx,
     queries: &'static [&'static str],
+    stored: Option<String>,
+}
+
+impl<'a> Declared<'a> {
+    fn new(tx: &'a mut dyn Tx, queries: &'static [&'static str]) -> Self {
+        Self {
+            tx,
+            queries,
+            stored: None,
+        }
+    }
 }
 
 impl Tx for Declared<'_> {
@@ -497,7 +536,11 @@ impl Tx for Declared<'_> {
         if !self.queries.contains(&sql) {
             return Err(Fail::Undeclared(sql));
         }
-        self.tx.run(sql, params)
+        let rows = self.tx.run(sql, params)?;
+        if sql == openworks_db::attachments::ADD {
+            self.stored = Some(json::stored_file(params));
+        }
+        Ok(rows)
     }
 }
 

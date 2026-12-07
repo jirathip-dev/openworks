@@ -107,6 +107,17 @@ fn typed(kind: Type) -> String {
     .to_owned()
 }
 
+pub(crate) fn stored_file(added: &[Value]) -> String {
+    let at = |index: usize| added.get(index).map_or_else(|| "null".to_owned(), value);
+    let kind = match added.get(3) {
+        Some(Value::Text(name)) => name
+            .rsplit_once('.')
+            .map_or_else(String::new, |(_, kind)| kind.to_lowercase()),
+        _ => String::new(),
+    };
+    object([("id", at(1)), ("name", at(3)), ("type", text(&kind)), ("size", at(4))].into_iter())
+}
+
 fn object<'a>(members: impl Iterator<Item = (&'a str, String)>) -> String {
     let members: Vec<String> = members.map(|(name, json)| format!("{}:{json}", text(name))).collect();
     format!("{{{}}}", members.join(","))

@@ -310,3 +310,37 @@ fn a_file_without_a_tag_or_name_is_refused() {
     assert!(host.files.lock().unwrap().is_empty());
     assert_eq!(host.count(attachments::ADD), 0);
 }
+
+#[test]
+fn a_stored_file_s_event_holds_its_id_name_type_and_size_never_its_content() {
+    let host = SharedHost::default();
+    let openworks = openworks(&host);
+
+    let id = send(
+        &openworks,
+        "/files/attach",
+        "member",
+        Some("k1"),
+        "job-7\nSite Plan.PDF\nsecret plan",
+    )
+    .body;
+
+    let committed = host.committed.lock().unwrap();
+    let events: Vec<&Vec<Value>> = committed
+        .statements
+        .iter()
+        .filter(|(sql, _)| *sql == openworks_db::EVENT)
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0][2], Value::Text("files.attach".to_owned()));
+    assert_eq!(
+        events[0][3],
+        Value::Text(format!(
+            r#"{{"id":"{id}","name":"Site Plan.PDF","type":"pdf","size":11}}"#
+        ))
+    );
+    assert!(
+        include_str!("../../../contract/events/files.json").contains(r#""fields": ["id", "name", "type", "size"]"#)
+    );
+}
