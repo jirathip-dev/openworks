@@ -1,7 +1,7 @@
-use openworks_core::{Approval, Call, Declaration, Fail, Mount, Reach, Right, Scope, Tx, Value, Via, Who, Word};
+use openworks_core::{Call, Change, Declaration, Fail, Mount, Reach, Right, Scope, Tx, Value, Via, Who, Word};
 use openworks_db::approvals::{
-    DECIDE as DECIDE_SQL, KIND, OPEN, PENDING as PENDING_SQL, PROPOSE, RECENT as RECENT_SQL, REQUEST as REQUEST_SQL,
-    RESET as RESET_SQL, SAVE_KIND as SAVE_KIND_SQL,
+    DECIDE as DECIDE_SQL, KIND, OPEN, PENDING as PENDING_SQL, PROPOSE, RECENT as RECENT_SQL, REOPEN,
+    REQUEST as REQUEST_SQL, RESET as RESET_SQL, SAVE_KIND as SAVE_KIND_SQL,
 };
 use openworks_db::attachments::FIND as FILE;
 use openworks_db::projects::GET as PROJECT;
@@ -9,7 +9,7 @@ use openworks_db::projects::GET as PROJECT;
 use crate::files::lines;
 use crate::projects::{plain, project, reaching};
 
-/// Adds a company's own kind of approval from a body of its key, then `signature` when a yes needs a signature file.
+/// Adds a company's own kind of approval from a body of its key and the declared right that decides it, then `signature` when a yes needs a signature file.
 pub const SAVE_KIND: Declaration =
     openworks_core::write!("save-kind", needs: Settings, queries: [SAVE_KIND_SQL], save_kind);
 
@@ -17,7 +17,7 @@ pub const SAVE_KIND: Declaration =
 pub const REQUEST: Declaration =
     openworks_core::create!("request", needs: Write, queries: [KIND, PROJECT, REQUEST_SQL], request);
 
-/// Decides a pending approval from a body of `id yes|no [signature file]`, then a note line, holding its kind's right on its project; an assistant only proposes.
+/// Decides a pending approval someone else asked for from a body of `id yes|no [signature file]`, then a note line, holding its kind's right on its project; an assistant only proposes.
 pub const DECIDE: Declaration = openworks_core::write!(
     "decide",
     needs: Write,
@@ -40,19 +40,23 @@ struct Rule {
 }
 
 fn save_kind(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let (key, signature) = match call.body.split_whitespace().collect::<Vec<_>>()[..] {
-        [key] => (key, false),
-        [key, "signature"] => (key, true),
+    let (key, right, signature) = match call.body.split_whitespace().collect::<Vec<_>>()[..] {
+        [key, right] => (key, right, false),
+        [key, right, "signature"] => (key, right, true),
         _ => {
             return Err(Fail::Invalid(
-                "a kind is a key, then `signature` when a yes needs one".to_owned(),
+                "a kind is a key and the right that decides it, then `signature` when a yes needs one".to_owned(),
             ));
         }
     };
-    if held(call).any(|kind| kind.key == key) {
-        return Err(Fail::Invalid(format!("a pack or the core holds the kind {key}")));
+    if call.approvals.iter().any(|kind| kind.key == key) {
+        return Err(Fail::Invalid(format!("a pack holds the kind {key}")));
     }
-    tx.run(SAVE_KIND_SQL, &[org(call.who), text(key), text(yes_no(signature))])?;
+    let right = declared(call, right)?;
+    tx.run(
+        SAVE_KIND_SQL,
+        &[org(call.who), text(key), text(yes_no(signature)), text(right.key())],
+    )?;
     Ok(key.to_owned())
 }
 
@@ -102,11 +106,7 @@ fn decide(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if !yes && note.is_empty() {
         return Err(Fail::Invalid("a no needs a note".to_owned()));
     }
-    let (kind, on) = match tx.run(OPEN, &[org(who), text(id)])?.first().map(Vec::as_slice) {
-        Some([Value::Text(kind), on]) => (kind.clone(), on.clone()),
-        None => return Err(Fail::NotFound),
-        Some(_) => return Err(Fail::Store("a pending approval row is its kind and project".to_owned())),
-    };
+    let (kind, on) = open(who, tx, id)?;
     let rule = rule(call, tx, &kind)?;
     match who.holds(rule.needs) {
         None => return Err(Fail::Needs(rule.needs.into())),
@@ -145,12 +145,35 @@ fn decide(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     Ok(format!("{id} {state}"))
 }
 
+fn open(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<(String, Value), Fail> {
+    match tx.run(OPEN, &[org(who), text(id)])?.first().map(Vec::as_slice) {
+        Some([_, _, Value::Text(asker)]) if *asker == who.person.0 => {
+            Err(Fail::Invalid("you asked for it, so someone else decides it".to_owned()))
+        }
+        Some([Value::Text(kind), on, _]) => Ok((kind.clone(), on.clone())),
+        None => Err(Fail::NotFound),
+        Some(_) => Err(Fail::Store(
+            "a pending approval row is its kind, project and requester".to_owned(),
+        )),
+    }
+}
+
 fn reset(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
     if tx.run(RESET_SQL, &[org(call.who), text(id)])?.is_empty() {
         return Err(Fail::Invalid(format!("{id} is not approved")));
     }
     Ok(id.to_owned())
+}
+
+pub(crate) fn reopen(tx: &mut dyn Tx, change: &Change) -> Result<(), Fail> {
+    for version in &change.kept {
+        tx.run(
+            REOPEN,
+            &[Value::Text(change.org.0.clone()), Value::Text(version.id.0.clone())],
+        )?;
+    }
+    Ok(())
 }
 
 fn pending(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -170,24 +193,30 @@ pub(crate) fn needs(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Right, Fa
 }
 
 fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
-    if let Some(kind) = held(call).find(|kind| kind.key == key) {
+    if let Some(kind) = call.approvals.iter().find(|kind| kind.key == key) {
         return Ok(Rule {
             needs: kind.needs,
             signature: kind.signature,
         });
     }
     match tx.run(KIND, &[org(call.who), text(key)])?.first().map(Vec::as_slice) {
-        Some([Value::Text(signature)]) => Ok(Rule {
-            needs: Right::Approve,
+        Some([Value::Text(signature), Value::Text(right)]) => Ok(Rule {
+            needs: declared(call, right)?,
             signature: signature == "yes",
         }),
         None => Err(Fail::Invalid(format!("no approval kind {key}"))),
-        Some(_) => Err(Fail::Store("an approval kind row is its signature".to_owned())),
+        Some(_) => Err(Fail::Store(
+            "an approval kind row is its signature and right".to_owned(),
+        )),
     }
 }
 
-fn held<'a>(call: &'a Call) -> impl Iterator<Item = &'a Approval> {
-    call.approvals.iter()
+fn declared(call: &Call, key: &str) -> Result<Right, Fail> {
+    call.rights
+        .iter()
+        .copied()
+        .find(|right| right.key() == key)
+        .ok_or_else(|| Fail::Invalid(format!("no right {key}")))
 }
 
 fn split(body: &str) -> Result<(Vec<&str>, &str), Fail> {

@@ -12,7 +12,7 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day), `inspection` they started and have not finished (its template's name).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `approval` on one of a known kind someone else asked for waiting on them (its kind), `delivery` planned for them to drive in those days (its day), `inspection` they started and have not finished (its template's name).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
@@ -56,6 +56,9 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     }
     for approval in tx.run(PENDING, &[org(who), reaching(who, Word::Read)?])? {
         let kind = plain(approval.get(1));
+        if plain(approval.get(3)) == who.person.0 {
+            continue;
+        }
         match crate::approvals::needs(call, tx, &kind) {
             Ok(right) if may(who, right) => items.push(vec![text("approval"), cell(&approval, 0), text(&kind)]),
             Ok(_) | Err(Fail::Invalid(_)) => {}

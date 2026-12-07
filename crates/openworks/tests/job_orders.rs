@@ -303,7 +303,7 @@ fn issue_is_the_plan_sign_off_with_no_approval_and_received_marks_only_that_revi
     );
     assert_eq!(receive("member", &first), not_issued);
     assert_eq!(
-        ok(send(&openworks, "/approvals/save-kind", "owner", "job_order")),
+        ok(send(&openworks, "/approvals/save-kind", "owner", "job_order plan")),
         "job_order"
     );
 }

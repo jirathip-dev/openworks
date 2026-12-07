@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 use openworks::{Caller, Files, Host, Openworks, Request, Via};
 use openworks_core::{
-    Declaration, Fail, Id, Mount, Pack, Reach, Right, Rights, Role, Row, Scope, Tx, Value, Who, Word,
+    Approval, Declaration, Fail, Id, Mount, Pack, Reach, Right, Rights, Role, Row, Scope, Tx, Value, Who, Word,
 };
 use openworks_db::{AUDIT, EVENT, TABLES, approvals, members, projects, rights, teams, workers};
 
@@ -42,7 +42,7 @@ struct Store {
     team_rights: Vec<(String, String)>,
     member_rights: Vec<(String, String)>,
     projects: Vec<(String, Vec<(String, String)>)>,
-    approvals: Vec<(Value, Value)>,
+    approvals: Vec<(Value, Value, Value)>,
     decided: Vec<Value>,
     audits: Vec<(String, String, i64)>,
     events: Vec<(String, String)>,
@@ -206,10 +206,9 @@ impl Tx for Store {
             approvals::OPEN => self
                 .approvals
                 .iter()
-                .filter(|(id, _)| *id == p[1] && !self.decided.contains(id))
-                .map(|(_, project)| vec![text("site_visit"), project.clone()])
+                .filter(|(id, _, _)| *id == p[1] && !self.decided.contains(id))
+                .map(|(_, project, asker)| vec![text("example.handover"), project.clone(), asker.clone()])
                 .collect(),
-            approvals::KIND => vec![vec![text("no")]],
             approvals::DECIDE => {
                 self.decided.push(p[1].clone());
                 Vec::new()
@@ -288,9 +287,9 @@ fn office(takes: Option<Right>) -> Office {
             ("p2".to_owned(), Vec::new()),
         ],
         approvals: vec![
-            (text("a1"), text("p1")),
-            (text("a2"), text("p2")),
-            (text("a3"), Value::Null),
+            (text("a1"), text("p1"), text("bo")),
+            (text("a2"), text("p2"), text("bo")),
+            (text("a3"), Value::Null, text("bo")),
         ],
         ..Store::default()
     };
@@ -305,6 +304,11 @@ fn openworks(office: &Office) -> Openworks<&Office> {
     let pack = Pack {
         rights: vec![HANDOVER],
         mounts: vec![Mount::new("/example", "example").operation(&HAND_OVER, Reach::Org)],
+        approvals: vec![Approval {
+            key: "example.handover",
+            needs: HANDOVER,
+            signature: false,
+        }],
         ..Pack::default()
     };
     Openworks::new(office).pack(pack).build().unwrap()
@@ -622,18 +626,20 @@ fn a_host_takes_a_right_away_and_cannot_give_one() {
 }
 
 #[test]
-fn a_member_given_approve_decides_only_their_projects_approvals() {
+fn a_member_given_a_kind_s_right_decides_only_their_projects_approvals_of_it() {
     let office = office(None);
     let openworks = openworks(&office);
     let decide = |who: &str, id: &str| post(&openworks, "/approvals/decide", who, &format!("{id} yes"));
-    assert_eq!(decide("bo", "a1"), needs("approve"));
-
     give(&openworks, "person ada@o.test approve");
+    assert_eq!(decide("ada", "a1"), needs("example.handover"));
+    assert_eq!(decide("manager", "a1"), needs("example.handover"));
+
+    give(&openworks, "person ada@o.test example.handover");
 
     assert_eq!(decide("ada", "a2").0, 404);
     assert_eq!(decide("ada", "a3").0, 404);
     assert_eq!(ok(decide("ada", "a1")), "a1 approved");
-    assert_eq!(ok(decide("manager", "a2")), "a2 approved");
-    assert_eq!(ok(decide("manager", "a3")), "a3 approved");
+    assert_eq!(ok(decide("owner", "a2")), "a2 approved");
+    assert_eq!(ok(decide("owner", "a3")), "a3 approved");
     assert_eq!(office.store.borrow().decided, [text("a1"), text("a2"), text("a3")]);
 }

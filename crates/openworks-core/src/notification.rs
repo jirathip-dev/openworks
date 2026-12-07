@@ -1,9 +1,10 @@
-/// Why a notification is a person's: a seat they work in, a note naming them, a decision waiting on them or a clash on a job they plan.
+/// Why a notification is a person's: a seat they work in, a note naming them, a decision waiting on them, the outcome of one they asked for or a clash on a job they plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotificationKind {
     Assigned,
     Mentioned,
     Waiting,
+    Decided,
     Clash,
 }
 
@@ -14,6 +15,7 @@ impl NotificationKind {
             Self::Assigned => "assigned",
             Self::Mentioned => "mentioned",
             Self::Waiting => "waiting",
+            Self::Decided => "decided",
             Self::Clash => "clash",
         }
     }
@@ -24,6 +26,7 @@ impl NotificationKind {
             Self::Assigned => "you work in this seat",
             Self::Mentioned => "a note names you",
             Self::Waiting => "you can decide it",
+            Self::Decided => "you asked for it",
             Self::Clash => "you plan this job",
         }
     }

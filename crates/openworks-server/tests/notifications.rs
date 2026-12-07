@@ -211,6 +211,13 @@ fn every_kind_of_notification_comes_and_goes_with_its_cause_in_the_change_s_tran
     resolved(&openworks, &asked, &second);
     double_booked(&openworks);
     read(&openworks);
+    let link = format!("/approvals/{asked}");
+    ok(&openworks, "/jobs/reschedule", OWNER, "j1\t1\n2026-01-05\n2026-01-10");
+
+    assert!(links(&openworks, OWNER, "decided").is_empty());
+    assert!(links(&openworks, MANAGER, "waiting").contains(&link));
+    assert!(!links(&openworks, OWNER, "waiting").contains(&link));
+    agree(&openworks);
 }
 
 fn assigned_and_clashing(openworks: &Openworks<&Signed>, seen: &Seen) -> String {
@@ -235,16 +242,13 @@ fn assigned_and_clashing(openworks: &Openworks<&Signed>, seen: &Seen) -> String 
     let both = BTreeSet::from(["/jobs/j1".to_owned(), "/jobs/j2".to_owned()]);
     assert_eq!(links(openworks, OWNER, "clash"), both);
     assert_eq!(links(openworks, MANAGER, "clash"), both);
-    assert_eq!(
-        links(openworks, MEMBER, "clash"),
-        BTreeSet::from(["/jobs/j1".to_owned()])
-    );
+    assert!(links(openworks, MEMBER, "clash").is_empty());
     assert!(links(openworks, ADA, "clash").is_empty());
     second
 }
 
 fn waiting_and_mentioned(openworks: &Openworks<&Signed>, seen: &Seen) -> String {
-    ok(openworks, "/approvals/save-kind", OWNER, "handover");
+    ok(openworks, "/approvals/save-kind", OWNER, "handover approve");
     let asked = ok(
         openworks,
         "/approvals/request",
@@ -253,11 +257,8 @@ fn waiting_and_mentioned(openworks: &Openworks<&Signed>, seen: &Seen) -> String 
     );
     assert_eq!(
         recipients(seen, &format!("/approvals/{asked}")),
-        [
-            "person:manager@o.test waiting",
-            "person:member@o.test mentioned",
-            "person:owner@o.test waiting"
-        ]
+        ["person:manager@o.test waiting", "person:member@o.test mentioned"],
+        "the requester is never waited on"
     );
     agree(openworks);
 
@@ -288,6 +289,10 @@ fn resolved(openworks: &Openworks<&Signed>, asked: &str, second: &str) {
         links(openworks, MEMBER, "mentioned"),
         BTreeSet::from([format!("/approvals/{asked}")])
     );
+    assert_eq!(
+        links(openworks, OWNER, "decided"),
+        BTreeSet::from([format!("/approvals/{asked}")])
+    );
     agree(openworks);
 }
 
@@ -311,7 +316,7 @@ fn double_booked(openworks: &Openworks<&Signed>) {
     let both = ["/jobs/j1", "/jobs/j2"];
     assert_eq!(clashes(openworks, OWNER), both);
     assert_eq!(clashes(openworks, MANAGER), both);
-    assert_eq!(clashes(openworks, MEMBER), ["/jobs/j1"]);
+    assert_eq!(clashes(openworks, MEMBER), Vec::<String>::new());
     assert_eq!(clashes(openworks, ADA), Vec::<String>::new());
 
     let moved = format!("{}\n2026-01-20\n2026-01-21", booked[1]);
@@ -332,7 +337,7 @@ fn read(openworks: &Openworks<&Signed>) {
     assert!(items.iter().all(|item| item.read == (item.id == read)));
 
     let (unread, items) = notifications(openworks, OWNER);
-    assert_eq!((unread, items.len()), (0, 0));
+    assert_eq!((unread, items.len()), (1, 1), "the outcome of the owner's request");
     ok(
         openworks,
         "/approvals/request",
@@ -346,9 +351,9 @@ fn read(openworks: &Openworks<&Signed>) {
         "handover p1\nand @owner@o.test",
     );
     let (unread, items) = notifications(openworks, OWNER);
-    assert_eq!(unread, 4);
+    assert_eq!(unread, 5);
     assert!(items.windows(2).all(|pair| pair[0].at >= pair[1].at), "newest first");
-    assert_eq!(ok(openworks, "/notifications/read-all", OWNER, ""), "4");
+    assert_eq!(ok(openworks, "/notifications/read-all", OWNER, ""), "5");
     let (unread, items) = notifications(openworks, OWNER);
-    assert_eq!((unread, items.len()), (0, 4));
+    assert_eq!((unread, items.len()), (0, 5));
 }

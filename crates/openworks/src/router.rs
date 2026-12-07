@@ -414,6 +414,7 @@ impl<H: Host> Openworks<H> {
             let answer = self.run(declaration, &call, tx, &mut change.body)?;
             change.kept = kept.take();
             if changes {
+                crate::approvals::reopen(tx, &change)?;
                 self.trail(tx, &change)?;
                 if let Some(key) = key {
                     idempotency::keep(tx, &change, key, &answer)?;
@@ -474,8 +475,7 @@ impl<H: Host> Openworks<H> {
     }
 
     fn with_notifications(&self, call: &Call, tx: &mut dyn Tx, change: Change) -> Result<Vec<Change>, Fail> {
-        let queries = crate::notifications::SYNC;
-        let items = crate::notifications::sync(call, &mut Declared::new(&mut *tx, queries))?;
+        let items = crate::notifications::sync(call, &mut Declared::new(&mut *tx, crate::notifications::SYNC))?;
         let mut changes = Vec::with_capacity(items.len() + 1);
         for body in items {
             let item = Change {

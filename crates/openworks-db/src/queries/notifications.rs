@@ -11,6 +11,15 @@ pub const RESOLVE: &str = "update works.notifications set resolved_at = $4 where
 pub const PEOPLE: &str =
     "select person_id, role from works.members where org_id = $1 and person_id is not null order by person_id";
 
+/// Lists each pending approval with every member tied to a person but its requester: approval, kind, subject, person, role and how often they are on its project.
+pub const WAITING: &str = "select a.approval_id, a.kind_key, a.subject, m.person_id, m.role, (select count(*) from works.project_members p where p.org_id = a.org_id and p.project_id = a.project_id and p.person_id = m.person_id) from works.approvals a join works.members m on m.org_id = a.org_id where a.org_id = $1 and a.state = 'pending' and m.person_id is not null and m.person_id <> a.asked_by order by a.approval_id, m.person_id";
+
+/// Lists the right keys given to people, by their worker's team or to them: person and key.
+pub const GRANTED: &str = "select w.person_id, t.right_key from works.team_rights t join works.workers w on w.org_id = t.org_id and w.team_id = t.team_id where t.org_id = $1 and w.person_id is not null union select m.person_id, r.right_key from works.member_rights r join works.members m on m.org_id = r.org_id and m.email = r.email where r.org_id = $1 and m.person_id is not null order by 1, 2";
+
+/// Lists the approved or rejected approvals with their requester: approval, kind, subject, state and person.
+pub const DECIDED: &str = "select approval_id, kind_key, subject, state, asked_by from works.approvals where org_id = $1 and state in ('approved', 'rejected') order by approval_id";
+
 /// Lists the seats of jobs not cancelled or finished whose worker is a person: seat, job, title and person.
 pub const SEATED: &str = "select s.seat_id, s.job_id, s.title, w.person_id from works.seats s join works.workers w on w.org_id = s.org_id and w.worker_id = s.worker_id join works.jobs j on j.org_id = s.org_id and j.job_id = s.job_id where s.org_id = $1 and w.person_id is not null and j.status not in ('cancelled', 'finished') order by s.seat_id";
 

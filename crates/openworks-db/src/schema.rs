@@ -64,7 +64,7 @@ tables! {
     "attachments": ["attachment_id", "tag", "name", "size", "at"],
     "series": ["series_key", "period", "last"],
     "members": ["email", "person_id", "role", "retired_at"],
-    "approval_kinds": ["kind_key", "signature"],
+    "approval_kinds": ["kind_key", "signature", "right_key"],
     "approvals": [
         "approval_id", "kind_key", "subject", "state", "asked_by", "asked_at", "asked_note", "proposed",
         "proposed_by", "proposed_note", "decided_by", "decided_at", "decided_note", "signature", "project_id"

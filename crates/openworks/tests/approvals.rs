@@ -10,7 +10,9 @@ mod common;
 
 use common::{OWNER, TestHost, call, send, staffed, staffed_with};
 use openworks::{Openworks, Response};
-use openworks_core::{Approval, Fail, Pack, Right, Row, Tx, Value};
+use openworks_core::{
+    Approval, Call, Change, Declaration, Fail, Fields, Hook, Id, Mount, Pack, Reach, Right, Row, Tx, Value, Version,
+};
 use openworks_db::{approvals, attachments};
 
 #[derive(Clone, Default)]
@@ -26,10 +28,10 @@ impl Tx for Ledger {
     }
 }
 
-fn pick_from(rows: &[Row], key: &Value, column: usize) -> Vec<Row> {
+fn pick_from(rows: &[Row], key: &Value, columns: &[usize]) -> Vec<Row> {
     rows.iter()
         .filter(|row| row[0] == *key)
-        .map(|row| vec![row[column].clone()])
+        .map(|row| columns.iter().map(|&at| row[at].clone()).collect())
         .collect()
 }
 
@@ -45,8 +47,8 @@ impl Ledger {
                 .collect()
         };
         Some(match sql {
-            approvals::KIND => pick_from(&self.kinds, &p(1), 1),
-            attachments::FIND => pick_from(&self.files, &p(1), 0),
+            approvals::KIND => pick_from(&self.kinds, &p(1), &[1, 2]),
+            attachments::FIND => pick_from(&self.files, &p(1), &[0]),
             approvals::PENDING => pick(
                 &mut self.approvals.iter().filter(|row| live_state(row)),
                 [1, 2, 3, 5, 7, 8, 10],
@@ -61,6 +63,22 @@ impl Ledger {
                 });
                 pick(&mut decided.into_iter(), [1, 2, 3, 4, 11, 13, 14])
             }
+            approvals::REOPEN => {
+                for row in self
+                    .approvals
+                    .iter_mut()
+                    .filter(|row| row[3] == p(1) && row[4] == Value::Text("approved".to_owned()))
+                {
+                    row.splice(
+                        4..15,
+                        [Value::Text("pending".to_owned())]
+                            .into_iter()
+                            .chain(row[5..8].to_vec())
+                            .chain(std::iter::repeat_n(Value::Null, 7)),
+                    );
+                }
+                Vec::new()
+            }
             _ => return self.approval_writes(sql, params),
         })
     }
@@ -72,7 +90,7 @@ impl Ledger {
         Some(match sql {
             approvals::SAVE_KIND => {
                 self.kinds.retain(|kind| kind[0] != p(1));
-                self.kinds.push(vec![p(1), p(2)]);
+                self.kinds.push(vec![p(1), p(2), p(3)]);
                 Vec::new()
             }
             approvals::REQUEST => {
@@ -94,7 +112,7 @@ impl Ledger {
                 .approvals
                 .iter()
                 .filter(|row| live(row))
-                .map(|row| vec![row[2].clone(), row.get(15).cloned().unwrap_or(Value::Null)])
+                .map(|row| vec![row[2].clone(), row[15].clone(), row[5].clone()])
                 .collect(),
             approvals::PROPOSE | approvals::DECIDE => {
                 for row in self.approvals.iter_mut().filter(|row| live(row)) {
@@ -125,7 +143,10 @@ fn seed(host: &TestHost<Ledger>) {
     let mut committed = host.committed.borrow_mut();
     let store = &mut committed.area;
     let text = |text: &str| Value::Text(text.to_owned());
-    store.kinds = vec![vec![text("visit"), text("no")], vec![text("handover"), text("yes")]];
+    store.kinds = vec![
+        vec![text("visit"), text("no"), text("approve")],
+        vec![text("handover"), text("yes"), text("approve")],
+    ];
     store.files = vec![vec![text("f1")]];
     for (id, subject, state, decided_at) in [
         ("a1", "job-1", "pending", Value::Null),
@@ -133,7 +154,7 @@ fn seed(host: &TestHost<Ledger>) {
     ] {
         let asked = ["o1", id, "visit", subject, state, "person:member@o.test"].map(text);
         let mut row = [&asked[..], &[Value::Int(0), text("seeded")]].concat();
-        row.resize(15, Value::Null);
+        row.resize(16, Value::Null);
         row[12] = decided_at;
         store.approvals.push(row);
     }
@@ -243,37 +264,6 @@ fn an_assistant_proposes_a_decision_and_never_makes_one() {
 }
 
 #[test]
-fn a_pack_kind_shares_the_engine_and_asks_for_its_own_right() {
-    let host = TestHost::<Ledger>::default();
-    let kind = Approval {
-        key: "pack.check",
-        needs: Right::Pack("pack.check"),
-        signature: false,
-    };
-    let openworks = staffed_with(
-        &host,
-        None,
-        Pack {
-            rights: vec![kind.needs],
-            approvals: vec![kind],
-            ..Pack::default()
-        },
-    );
-    seed(&host);
-
-    let id = ask(&openworks, "r", "pack.check thing-7").body;
-    assert_eq!(decide(&openworks, MANAGER, &format!("{id} yes")), "needs pack.check");
-    assert_eq!(
-        decide(&openworks, OWNER, &format!("{id} yes")),
-        format!("{id} approved")
-    );
-    assert_eq!(
-        call(&openworks, "/approvals/save-kind", OWNER, "pack.check").status,
-        400
-    );
-}
-
-#[test]
 fn a_company_adds_its_own_kind_and_an_unknown_kind_is_refused() {
     let host = TestHost::<Ledger>::default();
     let openworks = staffed(&host, None);
@@ -284,11 +274,18 @@ fn a_company_adds_its_own_kind_and_an_unknown_kind_is_refused() {
         "invalid: no approval kind sign-off"
     );
     assert_eq!(
-        call(&openworks, "/approvals/save-kind", MANAGER, "sign-off").status,
+        call(&openworks, "/approvals/save-kind", MANAGER, "sign-off approve").status,
         403
     );
+    let unknown = call(
+        &openworks,
+        "/approvals/save-kind",
+        OWNER,
+        "sign-off quotation signature",
+    );
+    assert_eq!(unknown.body, "invalid: no right quotation");
     assert_eq!(
-        call(&openworks, "/approvals/save-kind", OWNER, "sign-off signature").body,
+        call(&openworks, "/approvals/save-kind", OWNER, "sign-off approve signature").body,
         "sign-off"
     );
     let id = ask(&openworks, "r2", "sign-off job-1").body;
@@ -301,4 +298,79 @@ fn a_company_adds_its_own_kind_and_an_unknown_kind_is_refused() {
         ask(&openworks, "r3", "visit job-1\ntwo\tcells").body,
         "invalid: a note is one line"
     );
+}
+
+const CHECK: Approval = Approval {
+    key: "pack.check",
+    needs: Right::Pack("pack.check"),
+    signature: false,
+};
+
+const EDIT: Declaration = openworks_core::write!("edit", needs: Write, queries: [], edit);
+
+#[expect(clippy::unnecessary_wraps, reason = "a declaration's handler answers a result")]
+fn edit(call: &Call, _: &mut dyn Tx) -> Result<String, Fail> {
+    let (id, fields) = (Id(call.body.to_owned()), Fields::default());
+    (call.kept)(Version {
+        record: "things",
+        id: id.clone(),
+        number: 2,
+        prior: fields.clone(),
+        fields,
+    });
+    Ok(id.0)
+}
+
+struct Limit;
+
+impl Hook for Limit {
+    fn before_commit(&self, change: &Change) -> Result<(), Fail> {
+        if change.body.ends_with("over the limit") {
+            return Err(Fail::Invalid("over the approver's limit".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_pack_kind_needs_its_declared_right_never_its_requester_a_pack_limit_and_reopens_on_edit() {
+    let host = TestHost::<Ledger>::default();
+    let lone = Pack {
+        approvals: vec![CHECK],
+        ..Pack::default()
+    };
+    assert_eq!(
+        Openworks::new(&host).pack(lone).build().err(),
+        Some(openworks::Refused::UndeclaredRight("pack.check"))
+    );
+    let pack = Pack {
+        rights: vec![CHECK.needs],
+        approvals: vec![CHECK],
+        hooks: vec![Box::new(Limit)],
+        mounts: vec![Mount::new("/things", "things").operation(&EDIT, Reach::Org)],
+        ..Pack::default()
+    };
+    let openworks = staffed_with(&host, None, pack);
+    seed(&host);
+    let id = ask(&openworks, "r", "pack.check thing-7").body;
+    let own = send(&openworks, "/approvals/request", OWNER, Some("o"), "pack.check thing-9").body;
+
+    assert_eq!(decide(&openworks, MANAGER, &format!("{id} yes")), "needs pack.check");
+    let own_refused = "invalid: you asked for it, so someone else decides it";
+    assert_eq!(decide(&openworks, OWNER, &format!("{own} yes")), own_refused);
+    let over = format!("{id} yes\nover the limit");
+    assert_eq!(decide(&openworks, OWNER, &over), "invalid: over the approver's limit");
+    assert_eq!(host.count(approvals::DECIDE) + host.count(approvals::PROPOSE), 0);
+    assert_eq!(
+        decide(&openworks, OWNER, &format!("{id} yes")),
+        format!("{id} approved")
+    );
+    let save = call(&openworks, "/approvals/save-kind", OWNER, "pack.check approve");
+    assert_eq!(save.body, "invalid: a pack holds the kind pack.check");
+
+    assert_eq!(call(&openworks, "/things/edit", OWNER, "thing-8").status, 200);
+    assert_eq!(listed(&openworks, "pending").len(), 2);
+    assert_eq!(call(&openworks, "/things/edit", OWNER, "thing-7").status, 200);
+    let pending = format!("{id}\tpack.check\tthing-7\tperson:member@o.test\t\t\t");
+    assert_eq!(listed(&openworks, "pending")[1], pending);
 }

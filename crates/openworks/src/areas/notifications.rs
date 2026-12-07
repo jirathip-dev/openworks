@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use openworks_core::{Call, Declaration, Fail, Mount, NotificationKind, Reach, Right, Role, Row, Tx, Value, Who};
-use openworks_db::approvals::{KIND, PENDING};
+use openworks_db::approvals::KIND;
 use openworks_db::notifications::{
-    ADD, CLASHING, DOUBLE_BOOKED, LIST as LIST_SQL, LIVE, MENTIONED, PEOPLE, READ as READ_SQL,
-    READ_ALL as READ_ALL_SQL, RESOLVE, SEATED,
+    ADD, CLASHING, DECIDED, DOUBLE_BOOKED, GRANTED, LIST as LIST_SQL, LIVE, MENTIONED, PEOPLE, READ as READ_SQL,
+    READ_ALL as READ_ALL_SQL, RESOLVE, SEATED, WAITING,
 };
 
 use crate::clients::{changed, org};
@@ -29,7 +29,9 @@ pub(crate) const SYNC: &[&str] = &[
     CLASHING,
     DOUBLE_BOOKED,
     MENTIONED,
-    PENDING,
+    WAITING,
+    GRANTED,
+    DECIDED,
     KIND,
 ];
 
@@ -115,7 +117,7 @@ fn due(call: &Call, tx: &mut dyn Tx) -> Result<Dues, Fail> {
         .filter_map(|row| Some((plain(row.first()), Role::named(&plain(row.get(1)))?)))
         .collect();
     let mut due = Dues::new();
-    waiting(call, tx, &people, &mut due)?;
+    waiting(call, tx, &mut due)?;
     clashes(who, tx, &people, &mut due)?;
     for seat in tx.run(SEATED, &[org(who)])? {
         let [seat, job, title, person] = cells(&seat);
@@ -137,22 +139,45 @@ fn due(call: &Call, tx: &mut dyn Tx) -> Result<Dues, Fail> {
     Ok(due)
 }
 
-fn waiting(call: &Call, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Dues) -> Result<(), Fail> {
+fn waiting(call: &Call, tx: &mut dyn Tx, due: &mut Dues) -> Result<(), Fail> {
     let who = call.who;
-    for approval in tx.run(PENDING, &[org(who), Value::Null])? {
-        let [id, kind, subject] = cells(&approval);
-        let needs = match crate::approvals::needs(call, tx, &kind) {
-            Ok(right) => right,
-            Err(Fail::Invalid(_)) => continue,
-            Err(fail) => return Err(fail),
+    let granted: BTreeSet<(String, String)> = tx
+        .run(GRANTED, &[org(who)])?
+        .iter()
+        .map(|row| (plain(row.first()), plain(row.get(1))))
+        .collect();
+    let mut rights = BTreeMap::new();
+    for row in tx.run(WAITING, &[org(who)])? {
+        let [id, kind, subject, person, role] = cells(&row);
+        if !rights.contains_key(&kind) {
+            let needs = match crate::approvals::needs(call, tx, &kind) {
+                Ok(right) => Some(right),
+                Err(Fail::Invalid(_)) => None,
+                Err(fail) => return Err(fail),
+            };
+            rights.insert(kind.clone(), needs);
+        }
+        let (Some(Some(needs)), Some(role)) = (rights.get(&kind), Role::named(&role)) else {
+            continue;
         };
-        for person in holding(people, needs) {
+        let holds =
+            role != Role::Viewer && (role.holds(*needs) || granted.contains(&(person.clone(), needs.key().to_owned())));
+        let reaches = role != Role::Member || !needs.scoped() || matches!(row.get(5), Some(Value::Int(on)) if *on > 0);
+        if holds && reaches {
             let what = format!("{kind} approval of {subject}");
             due.insert(
                 (person, format!("approval:{id}")),
                 item(NotificationKind::Waiting, what, &format!("/approvals/{id}")),
             );
         }
+    }
+    for row in tx.run(DECIDED, &[org(who)])? {
+        let [id, kind, subject, state, person] = cells(&row);
+        let what = format!("{kind} approval of {subject} {state}");
+        due.insert(
+            (person, format!("decided:{id}")),
+            item(NotificationKind::Decided, what, &format!("/approvals/{id}")),
+        );
     }
     Ok(())
 }

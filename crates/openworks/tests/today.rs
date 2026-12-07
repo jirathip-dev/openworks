@@ -68,7 +68,7 @@ impl Default for Store {
             ],
             days: vec![row(&["o1", "s1", "2026-01-07"]), row(&["o1", "s3", "2026-01-07"])],
             approvals: vec![
-                row(&["o1", "a1", "site_visit", "j1", "ada", "", "-", "-"]),
+                row(&["o1", "a1", "visit", "j1", "manager", "", "-", "-"]),
                 row(&["o1", "a2", "handover", "j2", "ada", "", "-", "-"]),
             ],
             shifts: Vec::new(),
@@ -102,7 +102,7 @@ impl Tx for Store {
             approvals::PENDING => select(&self.approvals, |approval| {
                 approval[0] == p[0] && self.reaches(&approval[3], &p[1])
             }),
-            approvals::KIND if [text("handover"), text("site_visit")].contains(&p[1]) => vec![vec![text("no")]],
+            approvals::KIND if p[1] != text("gone") => vec![vec![text("no"), text("approve")]],
             reports::SHIFTS => select(&self.shifts, |shift| {
                 shift[0] == p[0] && key(&p[1]) <= key(&shift[3]) && key(&shift[3]) <= key(&p[2])
             }),
@@ -125,14 +125,18 @@ fn today_lists_the_starting_jobs_open_seats_and_clashes_and_the_approvals_waitin
         "open_seat\tj1\t2026-01-05",
         "clash\tj1\t2026-01-05",
         "clash\tj2\t2026-01-07",
-        "approval\ta1\tsite_visit",
+        "approval\ta1\tvisit",
         "approval\ta2\thandover",
     ]
     .join("\n");
     assert_eq!(today("owner"), all);
-    assert_eq!(today("manager"), all);
+    assert_eq!(
+        today("manager"),
+        all.replace("approval\ta1\tvisit\n", ""),
+        "own request"
+    );
     assert_eq!(today("member"), "");
-    let given = "open_seat\tj1\t2026-01-05\napproval\ta1\tsite_visit";
+    let given = "open_seat\tj1\t2026-01-05\napproval\ta1\tvisit";
     assert_eq!(today("member:plan,approve"), given);
     assert_eq!(today("viewer"), "");
     assert_eq!(today("other"), "");
@@ -175,7 +179,7 @@ fn today_lists_a_clash_on_a_job_under_way_whose_worker_s_reported_hours_overlap_
     assert_eq!(today("member"), "");
     assert_eq!(
         today("member:plan,approve"),
-        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\napproval\ta1\tsite_visit"
+        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\napproval\ta1\tvisit"
     );
     assert_eq!(today("viewer"), "");
 }
