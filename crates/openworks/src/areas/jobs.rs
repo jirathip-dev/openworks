@@ -79,6 +79,14 @@ pub const CANCEL: Declaration = openworks_core::write!(
 )
 .by_hand();
 
+/// Takes the cancelled job with the body's id back to open.
+pub const UNCANCEL: Declaration = openworks_core::write!(
+    "uncancel",
+    needs: Write,
+    queries: [GET_SQL, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    uncancel,
+);
+
 /// Deletes the job with the body's id unless it has a report: no read finds it until restored.
 pub const DELETE: Declaration =
     openworks_core::write!("delete", needs: Settings, queries: [REPORTED, DELETE_SQL], delete);
@@ -247,10 +255,18 @@ fn reopen(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 }
 
 fn cancel(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    moved(call, tx, JobStep::Cancel)
+}
+
+fn uncancel(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    moved(call, tx, JobStep::Uncancel)
+}
+
+fn moved(call: &Call, tx: &mut dyn Tx, by: JobStep) -> Result<String, Fail> {
     let id = call.body.trim();
     stepped(call, tx, id, &mut |tx| {
         let row = job(call.who, tx, id, Word::Write)?;
-        let to = step(&row, JobStep::Cancel)?;
+        let to = step(&row, by)?;
         mark(call, tx, &row, to, Value::Null, Value::Null)
     })
 }
@@ -380,6 +396,7 @@ pub(crate) fn mount() -> Mount {
         .operation(&FINISH, Reach::Org)
         .operation(&REOPEN, Reach::Org)
         .operation(&CANCEL, Reach::Org)
+        .operation(&UNCANCEL, Reach::Org)
         .operation(&DELETE, Reach::Org)
         .operation(&RESTORE, Reach::Org)
 }

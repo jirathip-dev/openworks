@@ -34,7 +34,8 @@ impl JobStatus {
             (Self::Proposed, JobStep::Reschedule) | (Self::Open, JobStep::Unwin) => Some(Self::Proposed),
             (Self::Proposed, JobStep::Open)
             | (Self::Open, JobStep::Reschedule | JobStep::Record)
-            | (Self::Finished, JobStep::Reopen) => Some(Self::Open),
+            | (Self::Finished, JobStep::Reopen)
+            | (Self::Cancelled, JobStep::Uncancel) => Some(Self::Open),
             (Self::Open, JobStep::Finish) => Some(Self::Finished),
             (Self::Open, JobStep::Cancel) => Some(Self::Cancelled),
             _ => None,
@@ -52,6 +53,7 @@ pub enum JobStep {
     Finish,
     Reopen,
     Cancel,
+    Uncancel,
 }
 
 impl JobStep {
@@ -65,6 +67,7 @@ impl JobStep {
             Self::Finish => "finish",
             Self::Reopen => "reopen",
             Self::Cancel => "cancel",
+            Self::Uncancel => "uncancel",
         }
     }
 }

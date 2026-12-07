@@ -1043,7 +1043,7 @@ fn a_job_follows_its_statechart() {
 }
 
 #[test]
-fn a_finished_job_reopens_and_an_open_one_cancels_for_good() {
+fn a_finished_job_reopens_and_an_open_one_cancels() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     set_up(&openworks);
@@ -1077,6 +1077,29 @@ fn a_finished_job_reopens_and_an_open_one_cancels_for_good() {
     assert_eq!(status(&openworks, "/jobs/cancel", "viewer", &job).0, 403);
     assert_eq!(status(&openworks, "/jobs/cancel", "member", &job).0, 404);
     assert_eq!(host.store().events.last(), Some(&text("jobs.cancel")));
+}
+
+#[test]
+fn a_cancelled_job_uncancels_back_to_open_with_its_number() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    set_up(&openworks);
+    let (_, job) = planned(&openworks, "Hall");
+    let doing = |step: &str, body: &str| step_job(&openworks, &job, step, body);
+    let refused = |state: &str, step: &str| (400, format!("invalid: a job that is {state} cannot {step}"));
+    ok(send(&openworks, "/jobs/open", "owner", &job));
+    assert_eq!(doing("uncancel", ""), refused("open", "uncancel"));
+    assert_eq!(doing("save", "yes\n\n\n2026-01-06").0, 200);
+    assert_eq!(doing("cancel", "").0, 200);
+
+    assert_eq!(status(&openworks, "/jobs/uncancel", "viewer", &job).0, 403);
+    assert_eq!(status(&openworks, "/jobs/uncancel", "member", &job).0, 404);
+    assert_eq!(doing("uncancel", "").0, 200);
+    assert_eq!(job_field(&openworks, &job, "status"), r#""open""#);
+    assert_eq!(job_field(&openworks, &job, "number"), r#""J-2023-1""#);
+    assert_eq!(host.store().events.last(), Some(&text("jobs.uncancel")));
+    assert_eq!(doing("finish", "2026-01-09").0, 200);
+    assert_eq!(doing("uncancel", ""), refused("finished", "uncancel"));
 }
 
 #[test]

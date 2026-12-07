@@ -27,7 +27,8 @@ stateDiagram-v2
     open --> open: reschedule, record actual dates
     open --> finished: finish (actual end set)
     finished --> open: reopen
-    open --> cancelled: cancel (by hand; refused once it has a submitted report)
+    open --> cancelled: cancel (by hand, reports or not)
+    cancelled --> open: uncancel
 ```
 
 ## Daily report

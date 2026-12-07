@@ -62,6 +62,7 @@ impl Tx for Jobs {
         let id = vec![vec![job[1].clone()]];
         Ok(match sql {
             jobs::GET => vec![job[1..].to_vec()],
+            jobs::REPORTED => vec![vec![text("r1")]],
             jobs::BUMP => bump(job, 14),
             jobs::SNAPSHOT => job_snapshot(job),
             jobs::SAVE => {
@@ -445,6 +446,37 @@ fn a_job_keeps_each_save_from_a_baseline_of_what_it_held_and_rolls_back_under_it
     let job = ok(post("/jobs/get", "j1"));
     assert!(
         job.contains(r#""planned_start":null"#) && job.contains(r#""remark":"Gate","finished_at":null,"version":8"#),
+        "{job}"
+    );
+}
+
+#[test]
+fn a_job_with_a_report_cancels_and_uncancels_each_step_a_kept_version() {
+    let host = JobHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, body: &str| send(&openworks, path, "owner", body);
+    ok(post("/jobs/reschedule", "j1\t3\n2026-01-05\n2026-01-09"));
+    ok(post("/jobs/open", "j1"));
+    let delete = post("/jobs/delete", "j1");
+    assert_eq!(
+        (delete.status, delete.body.as_str()),
+        (400, "invalid: job j1 has a report and cannot be deleted")
+    );
+
+    assert_eq!(ok(post("/jobs/cancel", "j1")), "j1");
+    assert_eq!(ok(post("/jobs/uncancel", "j1")), "j1");
+
+    assert_eq!(
+        ok(post("/jobs/diff", "j1\n5\n6")),
+        page(&[changed("status", "open", "cancelled", 1)])
+    );
+    assert_eq!(
+        ok(post("/jobs/diff", "j1\n6\n7")),
+        page(&[changed("status", "cancelled", "open", 1)])
+    );
+    let job = ok(post("/jobs/get", "j1"));
+    assert!(
+        job.contains(r#""status":"open""#) && job.contains(r#""version":7"#),
         "{job}"
     );
 }
