@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use openworks_core::{
@@ -6,6 +6,7 @@ use openworks_core::{
     Row, Tx, Value, Who, Word,
 };
 
+pub(crate) use kept::{Basis, Kept};
 pub use openworks_core::{Files, Offer, Via};
 pub(crate) use series::UtcOffset;
 pub use series::{Period, Series};
@@ -13,6 +14,7 @@ pub use series::{Period, Series};
 mod due;
 mod idempotency;
 pub(crate) mod json;
+pub(crate) mod kept;
 mod mcp;
 mod series;
 
@@ -320,13 +322,7 @@ impl<H: Host> Openworks<H> {
             via: caller.via,
         };
         if tied {
-            let change = Change {
-                org: who.org.clone(),
-                person: who.person.clone(),
-                operation: "orgs.join".to_owned(),
-                body: caller.email.clone(),
-                at: self.host.now(),
-            };
+            let change = self.change(&who, "orgs.join".to_owned(), &caller.email);
             self.trail(tx, &change)?;
         }
         Ok(who)
@@ -350,13 +346,8 @@ impl<H: Host> Openworks<H> {
             if who.role.grants(declaration.needs()).is_none() {
                 return Err(Fail::Needs(declaration.needs()));
             }
-            let mut change = Change {
-                org: who.org.clone(),
-                person: who.person.clone(),
-                operation: format!("{}.{}", route.key, declaration.name()),
-                body: body.to_owned(),
-                at: self.host.now(),
-            };
+            let operation = format!("{}.{}", route.key, declaration.name());
+            let mut change = self.change(&who, operation.clone(), body);
             answered = key
                 .map(|key| idempotency::replay(tx, &change, key))
                 .transpose()?
@@ -364,6 +355,7 @@ impl<H: Host> Openworks<H> {
             if answered.is_some() {
                 return Ok(());
             }
+            let kept = RefCell::new(Vec::new());
             let call = Call {
                 who: &who,
                 body,
@@ -371,8 +363,11 @@ impl<H: Host> Openworks<H> {
                 fresh: &|| self.host.id(),
                 files: self.host.files(),
                 approvals: &self.approvals,
+                operation: &operation,
+                kept: &|version| kept.borrow_mut().push(version),
             };
             let answer = self.run(declaration, &call, tx, &mut change.body)?;
+            change.kept = kept.take();
             if changes {
                 self.trail(tx, &change)?;
                 if let Some(key) = key {
@@ -387,6 +382,17 @@ impl<H: Host> Openworks<H> {
             self.after_commit(change);
         }
         answered.ok_or_else(|| Fail::Store("the transaction ran no work".to_owned()))
+    }
+
+    fn change(&self, who: &Who, operation: String, body: &str) -> Change {
+        Change {
+            org: who.org.clone(),
+            person: who.person.clone(),
+            operation,
+            body: body.to_owned(),
+            at: self.host.now(),
+            kept: Vec::new(),
+        }
     }
 
     fn run(&self, declaration: &Declaration, call: &Call, tx: &mut dyn Tx, event: &mut String) -> Result<String, Fail> {
@@ -430,6 +436,7 @@ impl<H: Host> Openworks<H> {
             let item = Change {
                 operation: "notifications.add".to_owned(),
                 body,
+                kept: Vec::new(),
                 ..change.clone()
             };
             self.trail(tx, &item)?;
@@ -549,6 +556,7 @@ fn status(fail: &Fail) -> u16 {
         Fail::NotFound => 404,
         Fail::NotMember | Fail::Needs(_) => 403,
         Fail::Invalid(_) => 400,
+        Fail::Stale(_) => 409,
         Fail::Undeclared(_) | Fail::Store(_) => 500,
     }
 }

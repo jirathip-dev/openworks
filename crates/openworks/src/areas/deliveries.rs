@@ -11,7 +11,7 @@ use openworks_db::{jobs, sites};
 use crate::clients::{changed, org};
 use crate::jobs::date;
 use crate::projects::{first, plain, records, text};
-use crate::reports::{Field, Fields, render, shown};
+use crate::report_print::{Field, Fields, render, shown};
 
 /// Plans a delivery from `source`, `reference`, `site_id`, `job_id` (one at least), the driver's member email and `day` lines, then one tab-separated `what`, `how many` and `unit` line each; a source's reference is refused twice; answers its id.
 pub const CREATE: Declaration = openworks_core::create!(

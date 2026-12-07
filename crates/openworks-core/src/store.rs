@@ -36,6 +36,7 @@ pub enum Fail {
     Invalid(String),
     Undeclared(&'static str),
     Store(String),
+    Stale(i64),
 }
 
 impl fmt::Display for Fail {
@@ -47,6 +48,7 @@ impl fmt::Display for Fail {
             Self::Invalid(why) => std::write!(f, "invalid: {why}"),
             Self::Undeclared(sql) => std::write!(f, "undeclared query: {sql}"),
             Self::Store(why) => std::write!(f, "store: {why}"),
+            Self::Stale(at) => std::write!(f, "changed since it was read: it is at version {at}"),
         }
     }
 }

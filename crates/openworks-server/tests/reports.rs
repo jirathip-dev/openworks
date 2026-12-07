@@ -8,10 +8,12 @@
 
 use std::env;
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
 
-use openworks::Host;
-use openworks_core::{Row, Value};
-use openworks_db::reports;
+use openworks::{Caller, Files, Host, Openworks, Request, Response, Via};
+use openworks_core::{Change, Fail, Hook, Id, Row, Tx, Value};
+use openworks_db::{reports, versions};
 use openworks_server::Store;
 
 const SEED: [&str; 10] = [
@@ -211,9 +213,9 @@ fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
             summed = tx.run(reports::BY_DAY, &[org.clone(), text("j1")])?;
             let report = |id: &str| [org.clone(), text(id)];
             ran = vec![
-                tx.run(reports::EDIT, &report("r5"))?,
+                tx.run(reports::BUMP, &report("r5"))?,
                 tx.run(reports::DISCARD, &report("r5"))?,
-                tx.run(reports::EDIT, &report("r6"))?,
+                tx.run(reports::BUMP, &report("r6"))?,
                 tx.run(reports::PRINTED_HOURS, &report("r6"))?,
                 tx.run(reports::PRINTED_PROGRESS, &report("r6"))?,
                 tx.run(reports::CLEAR_HOURS, &report("r8"))?,
@@ -265,15 +267,16 @@ fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
         text("2026-01-05"),
         text("R-2"),
         text("voided"),
-        Value::Int(3),
+        Value::Int(2),
         text("Wrong day"),
     ]];
+    let bumped = vec![vec![Value::Int(2)]];
     assert_eq!(
         ran,
         [
+            bumped.clone(),
             Vec::new(),
-            Vec::new(),
-            id("r6"),
+            bumped,
             vec![
                 named("Ada", "Dig", "Regular", 800),
                 named("Bo", "Pour", "Regular", 400),
@@ -287,4 +290,114 @@ fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
             reason,
         ]
     );
+}
+
+struct Signed<'a>(&'a Store, Id);
+
+impl Host for Signed<'_> {
+    fn who(&self, _: &str) -> Option<Caller> {
+        Some(Caller {
+            person: Id("ada".to_owned()),
+            email: "ada@o.test".to_owned(),
+            org: self.1.clone(),
+            via: Via::Person,
+        })
+    }
+
+    fn transact(&self, work: &mut dyn FnMut(&mut dyn Tx) -> Result<(), Fail>) -> Result<(), Fail> {
+        self.0.transact(work)
+    }
+
+    fn id(&self) -> Id {
+        self.0.id()
+    }
+
+    fn now(&self) -> i64 {
+        self.0.now()
+    }
+
+    fn files(&self) -> &dyn Files {
+        self.0.files()
+    }
+
+    fn name(&self, key: &str) -> Option<String> {
+        self.0.name(key)
+    }
+}
+
+struct Holding(Sender<()>);
+
+impl Hook for Holding {
+    fn before_commit(&self, _: &Change) -> Result<(), Fail> {
+        self.0
+            .send(())
+            .map_err(|_| Fail::Store("the second save is gone".to_owned()))
+    }
+}
+
+fn set_hours(store: &Store, org: &Id, hook: Option<Holding>, hours: &str) -> Response {
+    let mut openworks = Openworks::new(Signed(store, org.clone()));
+    if let Some(hook) = hook {
+        openworks = openworks.hook(hook);
+    }
+    openworks.build().unwrap().handle(&Request {
+        path: "/daily-reports/set-hours".to_owned(),
+        credential: "ada".to_owned(),
+        idempotency_key: None,
+        body: format!("r6\t1\nada\tt1\tregular\t{hours}"),
+    })
+}
+
+#[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
+fn a_save_racing_another_on_a_second_connection_waits_for_it_and_is_refused_as_stale_and_an_older_report_gets_its_baseline()
+ {
+    let url = database_url();
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kept-files");
+    let store = Store::connect(&url, files.clone()).unwrap();
+    store.migrate().unwrap();
+    store.migrate().unwrap();
+    let org = (&store).id();
+    let member = "insert into works.members (org_id, email, person_id, role) values ($1, 'ada@o.test', 'ada', 'owner')";
+    (&store)
+        .transact(&mut |tx| {
+            for statement in SEED[..8].iter().chain([&member]) {
+                tx.run(statement, &[text(&org.0)])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let (held, released) = channel();
+    let (first, second) = thread::scope(|scope| {
+        let (url, files, org) = (&url, &files, &org);
+        let racing = scope.spawn(move || {
+            released.recv().unwrap();
+            let other = Store::connect(url, files.clone()).unwrap();
+            set_hours(&other, org, None, "400")
+        });
+        (
+            set_hours(&store, org, Some(Holding(held)), "800"),
+            racing.join().unwrap(),
+        )
+    });
+
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(
+        (second.status, second.body.as_str()),
+        (409, "changed since it was read: it is at version 2")
+    );
+    let mut kept = Vec::new();
+    let mut hours = Vec::new();
+    (&store)
+        .transact(&mut |tx| {
+            let report = [text(&org.0), text("r6")];
+            kept = tx.run(versions::LIST, &[text(&org.0), text("daily_reports"), text("r6")])?;
+            hours = tx.run(reports::HOURS, &report)?;
+            Ok(())
+        })
+        .unwrap();
+    let who: Vec<(Value, Value)> = kept.iter().map(|row| (row[1].clone(), row[2].clone())).collect();
+    assert_eq!(who, [(Value::Int(1), Value::Null), (Value::Int(2), text("ada"))]);
+    assert_eq!(hours, [vec![text("ada"), text("t1"), text("regular"), Value::Int(800)]]);
 }

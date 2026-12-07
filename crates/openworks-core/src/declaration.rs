@@ -1,9 +1,9 @@
-use crate::{Approval, Fail, Files, Id, Record, Tx, Who, Word};
+use crate::{Approval, Fail, Files, Id, Record, Tx, Version, Who, Word};
 
 /// The body of a list read: the records of one page.
 pub type Lister = fn(&Who, &mut dyn Tx, &str) -> Result<Vec<Record>, Fail>;
 
-/// What a store handler is called with: the caller, the body, the change's time, a fresh id each time it asks, the host's files and the packs' approval kinds.
+/// What a store handler is called with: the caller, the body, the change's time, a fresh id each time it asks, the host's files, the packs' approval kinds, the operation's name and where it hands the versions it keeps.
 pub struct Call<'a> {
     pub who: &'a Who,
     pub body: &'a str,
@@ -11,6 +11,8 @@ pub struct Call<'a> {
     pub fresh: &'a dyn Fn() -> Id,
     pub files: &'a dyn Files,
     pub approvals: &'a [Approval],
+    pub operation: &'a str,
+    pub kept: &'a dyn Fn(Version),
 }
 
 /// What an operation does to the store.

@@ -4,18 +4,20 @@ use openworks_core::{
     Call, Declaration, Fail, Mount, Reach, Record, ReportStatus, ReportStep, Row, Tx, Value, Who, Word, clock_minutes,
 };
 use openworks_db::reports::{
-    ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES, CLEAR_PHOTOS,
-    CLEAR_PROGRESS, CLEAR_WEATHER, DISCARD as DISCARD_SQL, EDIT, FIND, GET, HOURS as HOURS_SQL, ISSUES as ISSUES_SQL,
-    KIND, LIST as LIST_SQL, MOVE, PHOTOS as PHOTOS_SQL, PRINTED_HOURS, PRINTED_PROGRESS, PROGRESS as PROGRESS_SQL,
+    ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BUMP, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES,
+    CLEAR_PHOTOS, CLEAR_PROGRESS, CLEAR_WEATHER, DISCARD as DISCARD_SQL, FIND, GET, HOURS as HOURS_SQL,
+    ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL, MOVE, PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, SNAPSHOT,
     WEATHER as WEATHER_SQL,
 };
-use openworks_db::{attachments, jobs, orgs, series, tasks, workers};
+use openworks_db::{attachments, jobs, orgs, series, tasks, versions, workers};
 
 use crate::clients::{changed, lines, org};
 use crate::jobs::{date, job, of_job};
 use crate::projects::{first, plain, records, text};
+use crate::report_versions::KEPT;
+use crate::router::kept::read;
 use crate::tasks::count;
-use crate::{Period, Series};
+use crate::{Basis, Period, Series};
 
 const NUMBERS: Series = Series {
     key: "daily_reports",
@@ -28,17 +30,25 @@ pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "daily_reports", queries: [jobs::GET, LIST_SQL], list);
 
 /// Starts the report of an open job on a day from `job_id` and `day` lines, numbering it, or finds the one there is; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [jobs::GET, FIND, series::NEXT, orgs::UTC_OFFSET, ADD], save);
+pub const SAVE: Declaration = openworks_core::create!(
+    "save",
+    needs: Write,
+    queries: [jobs::GET, FIND, series::NEXT, orgs::UTC_OFFSET, ADD, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    save,
+);
 
 /// Lists the hours of the report with the body's id, as records of kind `report_hours`.
 pub const HOURS: Declaration =
     openworks_core::list!("hours", needs: Read, record: "report_hours", queries: [GET, jobs::GET, HOURS_SQL], hours);
 
-/// Sets a report's hours from its `id` line, then one line each of tab-separated `worker_id`, `task_id`, `kind`, `hours` (hundredths of an hour) and optionally `starts`, `ends` (`HH:MM`, an end before its start past midnight) and break minutes, which work the hours out; answers its id.
+/// Sets a report's hours from its tab-separated `id` and version-read line, then one line each of tab-separated `worker_id`, `task_id`, `kind`, `hours` (hundredths of an hour) and optionally `starts`, `ends` (`HH:MM`, an end before its start past midnight) and break minutes, which work the hours out; answers its id.
 pub const SET_HOURS: Declaration = openworks_core::write!(
     "set-hours",
     needs: Write,
-    queries: [GET, jobs::GET, workers::GET, tasks::GET, KIND, CLEAR_HOURS, ADD_HOURS, EDIT],
+    queries: [
+        GET, jobs::GET, workers::GET, tasks::GET, KIND, CLEAR_HOURS, ADD_HOURS, BUMP, SNAPSHOT, versions::LATEST,
+        versions::KEEP,
+    ],
     set_hours,
 );
 
@@ -51,11 +61,13 @@ pub const PROGRESS: Declaration = openworks_core::list!(
     progress,
 );
 
-/// Sets a report's declared progress from its `id` line, then one line each of tab-separated `task_id` and `percent`; answers its id.
+/// Sets a report's declared progress from its tab-separated `id` and version-read line, then one line each of tab-separated `task_id` and `percent`; answers its id.
 pub const SET_PROGRESS: Declaration = openworks_core::write!(
     "set-progress",
     needs: Write,
-    queries: [GET, jobs::GET, tasks::GET, CLEAR_PROGRESS, ADD_PROGRESS, EDIT],
+    queries: [
+        GET, jobs::GET, tasks::GET, CLEAR_PROGRESS, ADD_PROGRESS, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP,
+    ],
     set_progress,
 );
 
@@ -77,11 +89,11 @@ pub const WEATHER: Declaration = openworks_core::list!(
     weather,
 );
 
-/// Sets a report's weather from its `id` line, then one line each of tab-separated `starts`, `ends` (`HH:MM`, not overlapping) and `condition`; answers its id.
+/// Sets a report's weather from its tab-separated `id` and version-read line, then one line each of tab-separated `starts`, `ends` (`HH:MM`, not overlapping) and `condition`; answers its id.
 pub const SET_WEATHER: Declaration = openworks_core::write!(
     "set-weather",
     needs: Write,
-    queries: [GET, jobs::GET, CLEAR_WEATHER, ADD_WEATHER, EDIT],
+    queries: [GET, jobs::GET, CLEAR_WEATHER, ADD_WEATHER, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     set_weather,
 );
 
@@ -94,11 +106,11 @@ pub const ISSUES: Declaration = openworks_core::list!(
     issues,
 );
 
-/// Sets the issues a report raises from its `id` line, then one issue a line; the planner's board shows them on the report's day; answers its id.
+/// Sets the issues a report raises from its tab-separated `id` and version-read line, then one issue a line; the planner's board shows them on the report's day; answers its id.
 pub const SET_ISSUES: Declaration = openworks_core::write!(
     "set-issues",
     needs: Write,
-    queries: [GET, jobs::GET, CLEAR_ISSUES, ADD_ISSUE, EDIT],
+    queries: [GET, jobs::GET, CLEAR_ISSUES, ADD_ISSUE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     set_issues,
 );
 
@@ -115,58 +127,70 @@ pub const PHOTOS: Declaration = openworks_core::list!(
 pub const PHOTO_ADD: Declaration = openworks_core::create!(
     "photo-add",
     needs: Write,
-    queries: [GET, jobs::GET, tasks::GET, attachments::ADD, ADD_PHOTO, EDIT],
+    queries: [
+        GET, jobs::GET, tasks::GET, attachments::ADD, ADD_PHOTO, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP,
+    ],
     photo_add,
 )
 .by_hand();
 
-/// Prints the report with the body's id as plain text from its template: its day, status, hours, progress, weather, issues and photos.
-pub const PRINT: Declaration = openworks_core::read!(
-    "print",
-    needs: Read,
-    queries: [GET, jobs::GET, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER_SQL, ISSUES_SQL, PHOTOS_SQL],
-    print,
+/// Submits the draft report with the body's id; answers its id.
+pub const SUBMIT: Declaration = openworks_core::write!(
+    "submit",
+    needs: Write,
+    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    submit,
 );
 
-/// Submits the draft report with the body's id; answers its id.
-pub const SUBMIT: Declaration = openworks_core::write!("submit", needs: Write, queries: [GET, jobs::GET, MOVE], submit);
-
 /// Approves the submitted report with the body's id, so it no longer changes; answers its id.
-pub const APPROVE: Declaration =
-    openworks_core::write!("approve", needs: Approve, queries: [GET, jobs::GET, MOVE], approve);
+pub const APPROVE: Declaration = openworks_core::write!(
+    "approve",
+    needs: Approve,
+    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    approve,
+);
 
 /// Reopens the approved report with the body's id, back to submitted; answers its id.
-pub const REOPEN: Declaration =
-    openworks_core::write!("reopen", needs: Approve, queries: [GET, jobs::GET, MOVE], reopen);
+pub const REOPEN: Declaration = openworks_core::write!(
+    "reopen",
+    needs: Approve,
+    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    reopen,
+);
 
 /// Voids the submitted report with its `id` line, for the reason on the next, leaving its hours out of the job's sums; answers its id.
-pub const VOID: Declaration =
-    openworks_core::write!("void", needs: Approve, queries: [GET, jobs::GET, MOVE], void).by_hand();
+pub const VOID: Declaration = openworks_core::write!(
+    "void",
+    needs: Approve,
+    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    void,
+)
+.by_hand();
 
 /// Restores the voided report with the body's id, back to submitted; answers its id.
-pub const RESTORE: Declaration =
-    openworks_core::write!("restore", needs: Approve, queries: [GET, jobs::GET, MOVE], restore);
+pub const RESTORE: Declaration = openworks_core::write!(
+    "restore",
+    needs: Approve,
+    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    restore,
+);
 
 /// Deletes the draft report with the body's id with its hours, progress, weather, issues and photos; the photos' files stay; answers its id.
 pub const DISCARD: Declaration = openworks_core::write!(
     "discard",
     needs: Write,
-    queries: [GET, jobs::GET, CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, DISCARD_SQL],
+    queries: [
+        GET, jobs::GET, CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, DISCARD_SQL,
+        versions::FORGET,
+    ],
     discard,
 )
 .by_hand();
 
-const TEMPLATE: &str = include_str!("../../templates/daily_report.txt");
-
 const FIELDS: [&str; 6] = ["job_id", "day", "number", "status", "version", "void_reason"];
 
 const JOB: usize = 1;
-const DAY: usize = 2;
-const NUMBER: usize = 3;
 const STATUS: usize = 4;
-const VERSION: usize = 5;
-const VOID_REASON: usize = 6;
-const JOB_NUMBER: usize = 2;
 const JOB_STATUS: usize = 3;
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -186,7 +210,8 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     }
     let number = NUMBERS.next(call, tx)?;
     let id = (call.fresh)().0;
-    tx.run(ADD, &[org(who), text(&id), text(job_id), text(&day), text(&number)])?;
+    let params = [org(who), text(&id), text(job_id), text(&day), text(&number)];
+    KEPT.keep(call, tx, &id, Basis::New, &mut |tx| tx.run(ADD, &params).map(drop))?;
     Ok(id)
 }
 
@@ -200,9 +225,10 @@ fn hours(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
 }
 
 fn set_hours(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
-    let id = id.trim();
+    edited(call, tx, hours_set)
+}
+
+fn hours_set(who: &Who, tx: &mut dyn Tx, id: &str, body: &str) -> Result<(), Fail> {
     let job_id = editable(who, tx, id)?;
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
@@ -227,10 +253,10 @@ fn set_hours(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         rows.push([[text(worker), text(task), text(kind)].as_slice(), &timed].concat());
     }
     tx.run(CLEAR_HOURS, &[org(who), text(id)])?;
-    for row in rows {
-        tx.run(ADD_HOURS, &[[org(who), text(id)].as_slice(), &row].concat())?;
-    }
-    changed(tx.run(EDIT, &[org(who), text(id)])?)
+    rows.into_iter().try_for_each(|row| {
+        tx.run(ADD_HOURS, &[[org(who), text(id)].as_slice(), &row].concat())
+            .map(drop)
+    })
 }
 
 fn progress(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -240,9 +266,10 @@ fn progress(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail>
 }
 
 fn set_progress(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
-    let id = id.trim();
+    edited(call, tx, progress_set)
+}
+
+fn progress_set(who: &Who, tx: &mut dyn Tx, id: &str, body: &str) -> Result<(), Fail> {
     let job_id = editable(who, tx, id)?;
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
@@ -262,7 +289,7 @@ fn set_progress(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     for (task, percent) in rows {
         tx.run(ADD_PROGRESS, &[org(who), text(id), task, percent])?;
     }
-    changed(tx.run(EDIT, &[org(who), text(id)])?)
+    Ok(())
 }
 
 fn weather(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -272,9 +299,10 @@ fn weather(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> 
 }
 
 fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
-    let id = id.trim();
+    edited(call, tx, weather_set)
+}
+
+fn weather_set(who: &Who, tx: &mut dyn Tx, id: &str, body: &str) -> Result<(), Fail> {
     editable(who, tx, id)?;
     let mut intervals = Vec::new();
     for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -298,7 +326,7 @@ fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             &[org(who), text(id), text(&starts), text(&ends), text(condition)],
         )?;
     }
-    changed(tx.run(EDIT, &[org(who), text(id)])?)
+    Ok(())
 }
 
 fn clock(time: &str) -> Result<String, Fail> {
@@ -314,16 +342,17 @@ fn issues(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
 }
 
 fn set_issues(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let (id, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
-    let id = id.trim();
+    edited(call, tx, issues_set)
+}
+
+fn issues_set(who: &Who, tx: &mut dyn Tx, id: &str, body: &str) -> Result<(), Fail> {
     editable(who, tx, id)?;
     tx.run(CLEAR_ISSUES, &[org(who), text(id)])?;
     let raised = body.lines().map(str::trim).filter(|line| !line.is_empty());
     for (line, issue) in (1..).zip(raised) {
         tx.run(ADD_ISSUE, &[org(who), text(id), Value::Int(line), text(issue)])?;
     }
-    changed(tx.run(EDIT, &[org(who), text(id)])?)
+    Ok(())
 }
 
 fn photos(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -342,17 +371,20 @@ fn photo_add(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         ));
     };
     let (id, task) = (id.trim(), task.trim());
-    let job_id = editable(who, tx, id)?;
-    on_job(who, tx, task, &job_id)?;
-    let file = crate::files::store(
-        call,
-        tx,
-        &format!("daily_reports/{id}"),
-        name.trim(),
-        content.as_bytes(),
-    )?;
-    tx.run(ADD_PHOTO, &[org(who), text(&file), text(id), text(task)])?;
-    changed(tx.run(EDIT, &[org(who), text(id)])?)?;
+    let mut file = String::new();
+    KEPT.keep(call, tx, id, Basis::Step, &mut |tx| {
+        let job_id = editable(who, tx, id)?;
+        on_job(who, tx, task, &job_id)?;
+        file = crate::files::store(
+            call,
+            tx,
+            &format!("daily_reports/{id}"),
+            name.trim(),
+            content.as_bytes(),
+        )?;
+        tx.run(ADD_PHOTO, &[org(who), text(&file), text(id), text(task)])
+            .map(drop)
+    })?;
     Ok(file)
 }
 
@@ -389,7 +421,21 @@ fn moved(call: &Call, tx: &mut dyn Tx, id: &str, word: Word, step: ReportStep, r
     let from = status(&report(call.who, tx, id, word)?)?;
     let to = after(id, from, step)?;
     let params = [org(call.who), text(id), text(to.name()), text(from.name()), reason];
-    changed(tx.run(MOVE, &params)?)
+    KEPT.keep(call, tx, id, Basis::Step, &mut |tx| {
+        changed(tx.run(MOVE, &params)?).map(drop)
+    })?;
+    Ok(id.to_owned())
+}
+
+fn edited(
+    call: &Call,
+    tx: &mut dyn Tx,
+    set: fn(&Who, &mut dyn Tx, &str, &str) -> Result<(), Fail>,
+) -> Result<String, Fail> {
+    let (line, body) = call.body.split_once('\n').unwrap_or((call.body, ""));
+    let (id, read) = read(line)?;
+    KEPT.keep(call, tx, id, Basis::Edit(read), &mut |tx| set(call.who, tx, id, body))?;
+    Ok(id.to_owned())
 }
 
 fn discard(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -405,129 +451,8 @@ fn discard(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     for clear in [CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS] {
         tx.run(clear, &[org(who), text(id)])?;
     }
+    tx.run(versions::FORGET, &[org(who), text(KEPT.record), text(id)])?;
     changed(tx.run(DISCARD_SQL, &[org(who), text(id)])?)
-}
-
-fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let id = call.body.trim();
-    let row = report(who, tx, id, Word::Read)?;
-    let job = job(who, tx, &plain(row.get(JOB)), Word::Read)?;
-    let params = [org(who), text(id)];
-    let mut summed = 0;
-    let hours = tx.run(PRINTED_HOURS, &params)?;
-    let hours = items(&hours, |row| {
-        let hundredths = int(row.get(3));
-        summed += hundredths;
-        vec![
-            ("worker", shown(row.first())),
-            ("task", shown(row.get(1))),
-            ("kind", shown(row.get(2))),
-            ("hours", hundredths_shown(hundredths)),
-        ]
-    });
-    let progress = items(&tx.run(PRINTED_PROGRESS, &params)?, |row| {
-        vec![("task", shown(row.first())), ("percent", shown(row.get(1)))]
-    });
-    let weather = items(&tx.run(WEATHER_SQL, &params)?, |row| {
-        vec![
-            ("starts", shown(row.first())),
-            ("ends", shown(row.get(1))),
-            ("condition", shown(row.get(2))),
-        ]
-    });
-    let issues = items(&tx.run(ISSUES_SQL, &params)?, |row| {
-        vec![("line", shown(row.first())), ("body", shown(row.get(1)))]
-    });
-    let photos = items(&tx.run(PHOTOS_SQL, &params)?, |row| {
-        vec![("name", shown(row.get(2))), ("size", shown(row.get(3)))]
-    });
-    let voided: Vec<Fields> = match row.get(VOID_REASON) {
-        Some(Value::Text(reason)) => vec![vec![("reason", Field::Text(reason.clone()))]],
-        _ => Vec::new(),
-    };
-    let fields = vec![
-        ("number", Field::Text(shown(row.get(NUMBER)))),
-        ("job", Field::Text(shown(job.get(JOB_NUMBER)))),
-        ("day", Field::Text(shown(row.get(DAY)))),
-        ("status", Field::Text(shown(row.get(STATUS)))),
-        ("version", Field::Text(shown(row.get(VERSION)))),
-        ("voided", Field::List(voided)),
-        ("hours", Field::List(hours)),
-        ("summed", Field::Text(hundredths_shown(summed))),
-        ("progress", Field::List(progress)),
-        ("weather", Field::List(weather)),
-        ("issues", Field::List(issues)),
-        ("photos", Field::List(photos)),
-    ];
-    render(TEMPLATE, &fields)
-}
-
-pub(crate) enum Field {
-    Text(String),
-    List(Vec<Fields>),
-}
-
-pub(crate) type Fields = Vec<(&'static str, Field)>;
-
-fn items(rows: &[Row], mut item: impl FnMut(&Row) -> Vec<(&'static str, String)>) -> Vec<Fields> {
-    rows.iter()
-        .map(|row| {
-            item(row)
-                .into_iter()
-                .map(|(name, value)| (name, Field::Text(value)))
-                .collect()
-        })
-        .collect()
-}
-
-pub(crate) fn render(template: &str, fields: &Fields) -> Result<String, Fail> {
-    let broken = |tag: &str| Fail::Store(format!("the print template has no field {tag}"));
-    let mut printed = String::new();
-    let mut rest = template;
-    while let Some((before, after)) = rest.split_once("{{") {
-        printed.push_str(before);
-        let (tag, after) = after.split_once("}}").ok_or_else(|| broken(after))?;
-        let name = tag.strip_prefix('#').unwrap_or(tag);
-        let field = fields.iter().find(|(key, _)| *key == name).map(|(_, field)| field);
-        rest = match field {
-            Some(Field::Text(value)) if name == tag => {
-                printed.push_str(value);
-                after
-            }
-            Some(Field::List(items)) if name != tag => {
-                let (inner, after) = after
-                    .split_once(&format!("{{{{/{name}}}}}"))
-                    .ok_or_else(|| broken(tag))?;
-                for item in items {
-                    printed.push_str(&render(inner, item)?);
-                }
-                after
-            }
-            _ => return Err(broken(tag)),
-        };
-    }
-    printed.push_str(rest);
-    Ok(printed)
-}
-
-pub(crate) fn shown(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Text(text)) => text.clone(),
-        Some(Value::Int(int)) => int.to_string(),
-        _ => String::new(),
-    }
-}
-
-fn int(value: Option<&Value>) -> i64 {
-    match value {
-        Some(Value::Int(int)) => *int,
-        _ => 0,
-    }
-}
-
-fn hundredths_shown(hundredths: i64) -> String {
-    format!("{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
 fn status(row: &Row) -> Result<ReportStatus, Fail> {
@@ -540,13 +465,13 @@ fn after(id: &str, from: ReportStatus, step: ReportStep) -> Result<ReportStatus,
         .ok_or_else(|| Fail::Invalid(format!("report {id} is {} and cannot be {}", from.name(), step.name())))
 }
 
-fn report(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
+pub(crate) fn report(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
     let row = first(tx.run(GET, &[org(who), text(id)])?)?;
     job(who, tx, &plain(row.get(JOB)), word)?;
     Ok(row)
 }
 
-fn editable(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<String, Fail> {
+pub(crate) fn editable(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<String, Fail> {
     let row = report(who, tx, id, Word::Write)?;
     after(id, status(&row)?, ReportStep::Edit)?;
     Ok(plain(row.get(JOB)))
@@ -596,5 +521,4 @@ pub(crate) fn mount() -> Mount {
         .operation(&VOID, Reach::Org)
         .operation(&RESTORE, Reach::Org)
         .operation(&DISCARD, Reach::Org)
-        .operation(&PRINT, Reach::Org)
 }

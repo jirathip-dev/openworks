@@ -5,7 +5,7 @@ use openworks_db::projects::{
     ADD, ARCHIVE as ARCHIVE_SQL, DELETE as DELETE_SQL, GET as GET_SQL, LINK as LINK_SQL, LIST as LIST_SQL, MOVE,
     REPORTED, RESTORE as RESTORE_SQL, SAVE as SAVE_SQL,
 };
-use openworks_db::{clients, jobs, lost_reasons, members, orgs, project_roles, series, sites, stages};
+use openworks_db::{clients, jobs, lost_reasons, members, orgs, project_roles, series, sites, stages, versions};
 
 use crate::clients::{changed, lines, named, optional, org, stamp, unstamp};
 use crate::router::json;
@@ -37,7 +37,10 @@ pub const SAVE: Declaration = openworks_core::create!(
 pub const MOVE_STAGE: Declaration = openworks_core::write!(
     "move-stage",
     needs: Write,
-    queries: [GET_SQL, stages::GET, lost_reasons::GET, MOVE, jobs::LIST, jobs::MOVE, series::NEXT, orgs::UTC_OFFSET],
+    queries: [
+        GET_SQL, stages::GET, lost_reasons::GET, MOVE, jobs::LIST, jobs::MOVE, series::NEXT, orgs::UTC_OFFSET,
+        jobs::BUMP, jobs::SNAPSHOT, versions::LATEST, versions::KEEP,
+    ],
     move_stage,
 );
 

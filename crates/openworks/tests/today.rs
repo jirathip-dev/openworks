@@ -46,6 +46,7 @@ fn job(id: &str, project: &str, starts_on: &str, ends_on: &str) -> Row {
         "o1", id, project, id, "open", "-", "-", "-", starts_on, ends_on, "-", "-", "", "-",
     ]);
     job[5] = Value::Int(1);
+    job.push(Value::Int(1));
     job
 }
 

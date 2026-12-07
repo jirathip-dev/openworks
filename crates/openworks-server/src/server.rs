@@ -454,6 +454,7 @@ fn failed(fail: &Fail) -> Answer {
         Fail::NotFound => 404,
         Fail::NotMember | Fail::Needs(_) => 403,
         Fail::Invalid(_) => 400,
+        Fail::Stale(_) => 409,
         Fail::Undeclared(_) | Fail::Store(_) => 500,
     };
     Answer::text(status, &fail.to_string())

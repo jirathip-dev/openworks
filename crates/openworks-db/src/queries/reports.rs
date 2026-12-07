@@ -19,11 +19,15 @@ pub const FIND: &str = "select report_id from works.daily_reports where org_id =
 /// Adds a job's report on a day with its number, as a draft at version 1.
 pub const ADD: &str = "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, $2, $3, $4, $5, 'draft', 1)";
 
-/// Moves a draft or submitted report to its next version; it matches no approved or voided report, so a write that edits one rolls back.
-pub const EDIT: &str = "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 and status in ('draft', 'submitted') returning report_id";
+/// Moves a report to its next version and holds its row; answers the new version.
+pub const BUMP: &str =
+    "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 returning version";
 
-/// Moves a report from a status to the next with why it is voided, at its next version.
-pub const MOVE: &str = "update works.daily_reports set status = $3, void_reason = $5, version = version + 1 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
+/// Reads a report's fields: a name, up to three keys and a value a row.
+pub const SNAPSHOT: &str = "select 'status', cast(null as text), cast(null as text), cast(null as text), status from works.daily_reports where org_id = $1 and report_id = $2 union all select 'void_reason', null, null, null, void_reason from works.daily_reports where org_id = $1 and report_id = $2 and void_reason is not null union all select 'hours', worker_id, task_id, kind_key, cast(hours as text) from works.report_hours where org_id = $1 and report_id = $2 union all select 'starts', worker_id, task_id, kind_key, starts from works.report_hours where org_id = $1 and report_id = $2 and starts is not null union all select 'ends', worker_id, task_id, kind_key, ends from works.report_hours where org_id = $1 and report_id = $2 and ends is not null union all select 'break', worker_id, task_id, kind_key, cast(break_minutes as text) from works.report_hours where org_id = $1 and report_id = $2 and break_minutes <> 0 union all select 'progress', task_id, null, null, cast(percent as text) from works.report_progress where org_id = $1 and report_id = $2 union all select 'weather', starts, 'ends', null, ends from works.report_weather where org_id = $1 and report_id = $2 union all select 'weather', starts, 'condition', null, condition from works.report_weather where org_id = $1 and report_id = $2 union all select 'issues', cast(line as text), null, null, body from works.report_issues where org_id = $1 and report_id = $2 union all select 'photos', attachment_id, null, null, task_id from works.report_photos where org_id = $1 and report_id = $2";
+
+/// Moves a report from a status to the next with why it is voided.
+pub const MOVE: &str = "update works.daily_reports set status = $3, void_reason = $5 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
 
 /// Deletes a draft report; its details go first.
 pub const DISCARD: &str =

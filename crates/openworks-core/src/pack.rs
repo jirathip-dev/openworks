@@ -1,4 +1,4 @@
-use crate::{Declaration, Fail, Id, Tx, Type, Value, Who, Word};
+use crate::{Declaration, Fail, Id, Tx, Type, Value, Version, Who, Word};
 
 /// The body of an extension: its values for each record id it knows, in its field order.
 pub type Extender = fn(&Who, &mut dyn Tx, &[Id]) -> Result<Vec<(Id, Vec<Value>)>, Fail>;
@@ -39,7 +39,7 @@ pub struct Pack {
     pub prints: Vec<Print>,
 }
 
-/// One change a write made, as its event and its hooks see it.
+/// One change a write made, as its event and its hooks see it, with every version it kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub org: Id,
@@ -47,6 +47,7 @@ pub struct Change {
     pub operation: String,
     pub body: String,
     pub at: i64,
+    pub kept: Vec<Version>,
 }
 
 /// Code run around every change in the order added: an error before commit rolls it back, one after is retried.

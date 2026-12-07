@@ -6,12 +6,14 @@
     reason = "a failing test panics"
 )]
 
+mod kept;
 mod memory;
 
 use std::collections::HashMap;
 use std::sync::Barrier;
 use std::thread;
 
+use kept::{Versions, bump, job_snapshot};
 use memory::{T0, ok, send};
 use openworks::{Openworks, Period, Series};
 use openworks_core::{Declaration, Fail, Hours, Id, Mount, Reach, Role, Row, Tx, Value};
@@ -35,6 +37,7 @@ struct Store {
     links: Vec<Row>,
     templates: Vec<Row>,
     versions: Vec<Row>,
+    kept: Versions,
     numbers: HashMap<String, i64>,
     events: Vec<Value>,
     trail: Vec<Row>,
@@ -158,7 +161,7 @@ impl Store {
                 let mut row = p.to_vec();
                 row.extend([Value::Null, text("proposed"), Value::Int(1)]);
                 row.resize(row.len() + 6, Value::Null);
-                row.extend([text(""), Value::Null]);
+                row.extend([text(""), Value::Null, Value::Int(1)]);
                 self.jobs.push(row);
                 Vec::new()
             }
@@ -180,6 +183,17 @@ impl Store {
                 row[12] = p[6].clone();
             }),
             jobs::PLAN => change(&mut self.jobs, p, |row| row[8..10].clone_from_slice(&p[2..4])),
+            jobs::BUMP => self
+                .jobs
+                .iter_mut()
+                .find(|row| row[..2] == p[..2])
+                .map_or_else(Vec::new, |row| bump(row, 14)),
+            jobs::SNAPSHOT => self
+                .jobs
+                .iter()
+                .filter(|row| row[..2] == p[..2])
+                .flat_map(job_snapshot)
+                .collect(),
             jobs::MOVE => change(&mut self.jobs, p, |row| {
                 row[4] = p[2].clone();
                 row[3] = p[3].clone();
@@ -238,7 +252,7 @@ impl Store {
                 }
             }),
             tasks::RESTORE => change(&mut self.tasks, p, |row| row[12] = Value::Null),
-            _ => Vec::new(),
+            _ => self.kept.run(sql, p).unwrap_or_default(),
         }
     }
 
@@ -798,6 +812,19 @@ fn job_field(openworks: &Openworks<&TestHost>, id: &str, name: &str) -> String {
     read(openworks, "/jobs/get", "owner", id, name)
 }
 
+fn versioned(openworks: &Openworks<&TestHost>, id: &str) -> String {
+    format!("{id}\t{}", job_field(openworks, id, "version"))
+}
+
+fn step_job(openworks: &Openworks<&TestHost>, job: &str, step: &str, body: &str) -> (u16, String) {
+    let line = if matches!(step, "save" | "reschedule") {
+        versioned(openworks, job)
+    } else {
+        job.to_owned()
+    };
+    status(openworks, &format!("/jobs/{step}"), "owner", &format!("{line}\n{body}"))
+}
+
 fn planned(openworks: &Openworks<&TestHost>, name: &str) -> (String, String) {
     let id = project(openworks, name);
     let job = job(openworks, &id);
@@ -805,7 +832,7 @@ fn planned(openworks: &Openworks<&TestHost>, name: &str) -> (String, String) {
         openworks,
         "/jobs/reschedule",
         "owner",
-        &format!("{job}\n2026-01-05\n2026-01-09"),
+        &format!("{}\n2026-01-05\n2026-01-09", versioned(openworks, &job)),
     ));
     (id, job)
 }
@@ -827,7 +854,7 @@ fn a_project_is_made_with_its_first_job_proposed() {
     assert_eq!(
         ok(send(&openworks, "/jobs/list", "viewer", &id)),
         format!(
-            r#"[{{"id":"{job}","project_id":"{id}","number":null,"status":"proposed","at_site":1,"base_date":null,"work_days":null,"planned_start":null,"planned_end":null,"actual_start":null,"actual_end":null,"remark":"","finished_at":null,"ext":{{}}}}]"#
+            r#"[{{"id":"{job}","project_id":"{id}","number":null,"status":"proposed","at_site":1,"base_date":null,"work_days":null,"planned_start":null,"planned_end":null,"actual_start":null,"actual_end":null,"remark":"","finished_at":null,"version":1,"ext":{{}}}}]"#
         )
     );
     assert_eq!(host.store().audits, audits + 1);
@@ -850,7 +877,14 @@ fn a_job_keeps_its_planned_window_and_calendar() {
     let openworks = Openworks::new(&host).build().unwrap();
     set_up(&openworks);
     let (_, job) = planned(&openworks, "Hall");
-    let saving = |body: &str| status(&openworks, "/jobs/save", "owner", &format!("{job}\n{body}"));
+    let saving = |body: &str| {
+        status(
+            &openworks,
+            "/jobs/save",
+            "owner",
+            &format!("{}\n{body}", versioned(&openworks, &job)),
+        )
+    };
 
     assert_eq!(saving("no\n2026-01-05\n5,1,2,3, 4\n\nGate code 12").0, 200);
 
@@ -867,7 +901,14 @@ fn a_job_keeps_its_planned_window_and_calendar() {
         saving("yes\n2026-02-29"),
         (400, "invalid: not a YYYY-MM-DD day: 2026-02-29".to_owned())
     );
-    let rescheduling = |body: &str| status(&openworks, "/jobs/reschedule", "owner", &format!("{job}\n{body}"));
+    let rescheduling = |body: &str| {
+        status(
+            &openworks,
+            "/jobs/reschedule",
+            "owner",
+            &format!("{}\n{body}", versioned(&openworks, &job)),
+        )
+    };
     assert_eq!(
         rescheduling("2026-01-09\n2026-01-05"),
         (400, "invalid: 2026-01-05 is before 2026-01-09".to_owned())
@@ -878,7 +919,7 @@ fn a_job_keeps_its_planned_window_and_calendar() {
             &openworks,
             "/jobs/reschedule",
             "viewer",
-            &format!("{job}\n2026-01-05\n2026-01-06")
+            &format!("{}\n2026-01-05\n2026-01-06", versioned(&openworks, &job))
         )
         .0,
         403
@@ -906,7 +947,12 @@ fn winning_numbers_the_jobs_and_refuses_one_with_no_window_unless_it_is_workshop
 
     let shop = project(&openworks, "Shop");
     let shop_job = job(&openworks, &shop);
-    ok(send(&openworks, "/jobs/save", "owner", &format!("{shop_job}\nno")));
+    ok(send(
+        &openworks,
+        "/jobs/save",
+        "owner",
+        &format!("{}\nno", versioned(&openworks, &shop_job)),
+    ));
     assert_eq!(win(&openworks, &shop).0, 200);
     assert_eq!(job_field(&openworks, &shop_job, "status"), r#""open""#);
     assert_eq!(job_field(&openworks, &shop_job, "number"), r#""J-2023-1""#);
@@ -962,8 +1008,7 @@ fn a_job_follows_its_statechart() {
     let openworks = Openworks::new(&host).build().unwrap();
     set_up(&openworks);
     let (id, job) = planned(&openworks, "Hall");
-    let doing =
-        |step: &str, body: &str| status(&openworks, &format!("/jobs/{step}"), "owner", &format!("{job}\n{body}"));
+    let doing = |step: &str, body: &str| step_job(&openworks, &job, step, body);
     let refused = |state: &str, step: &str| (400, format!("invalid: a job that is {state} cannot {step}"));
 
     assert_eq!(doing("finish", "2026-01-09"), refused("proposed", "finish"));
@@ -1003,8 +1048,7 @@ fn a_finished_job_reopens_and_an_open_one_cancels_for_good() {
     let openworks = Openworks::new(&host).build().unwrap();
     set_up(&openworks);
     let (_, job) = planned(&openworks, "Hall");
-    let doing =
-        |step: &str, body: &str| status(&openworks, &format!("/jobs/{step}"), "owner", &format!("{job}\n{body}"));
+    let doing = |step: &str, body: &str| step_job(&openworks, &job, step, body);
     let refused = |state: &str, step: &str| (400, format!("invalid: a job that is {state} cannot {step}"));
     ok(send(&openworks, "/jobs/open", "owner", &job));
     assert_eq!(doing("save", "yes\n\n\n2026-01-06").0, 200);
@@ -1056,7 +1100,7 @@ fn a_project_is_done_once_every_job_is_finished_or_cancelled_and_reopening_one_w
         &openworks,
         "/jobs/save",
         "owner",
-        &format!("{job}\nyes\n\n\n2026-01-05"),
+        &format!("{}\nyes\n\n\n2026-01-05", versioned(&openworks, &job)),
     ));
     ok(send(&openworks, "/jobs/finish", "owner", &format!("{job}\n2026-01-09")));
     assert_eq!(moving("done").0, 200);
@@ -1476,7 +1520,7 @@ fn the_board_lists_the_jobs_whose_planned_window_meets_the_days() {
         &openworks,
         "/jobs/reschedule",
         "owner",
-        &format!("{late}\n2026-02-02\n2026-02-06"),
+        &format!("{}\n2026-02-02\n2026-02-06", versioned(&openworks, &late)),
     ));
     project(&openworks, "Shed");
     ok(send(

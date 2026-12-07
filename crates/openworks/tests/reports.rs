@@ -6,256 +6,36 @@
     reason = "a failing test panics"
 )]
 
+#[expect(dead_code, reason = "a report keeps no job")]
+mod kept;
 mod memory;
+mod report_store;
 mod table;
-
-use std::collections::BTreeMap;
 
 use memory::{ok, send};
 use openworks::{Openworks, Response};
-use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{attachments, jobs, reports, series, tasks, workers};
-use table::{Trail, change, select, text};
-
-#[derive(Clone, Default)]
-struct Store {
-    kinds: Vec<Row>,
-    reports: Vec<Row>,
-    hours: Vec<Row>,
-    progress: Vec<Row>,
-    weather: Vec<Row>,
-    issues: Vec<Row>,
-    photos: Vec<Row>,
-    files: Vec<Row>,
-    archived: Vec<Value>,
-    last: i64,
-    trail: Trail,
-}
-
-fn int(value: &Value) -> i64 {
-    match value {
-        Value::Int(int) => *int,
-        _ => 0,
-    }
-}
-
-fn plain(value: &Value) -> String {
-    match value {
-        Value::Text(text) => text.clone(),
-        _ => String::new(),
-    }
-}
-
-fn of(table: &[Row], p: &[Value]) -> Vec<Row> {
-    select(table, |row| row[..2] == p[..2])
-        .into_iter()
-        .map(|row| row[1..].to_vec())
-        .collect()
-}
-
-fn name_of(id: &Value) -> String {
-    let id = plain(id);
-    id[..1].to_uppercase() + &id[1..]
-}
-
-fn task_named(id: &Value) -> (&'static str, i64) {
-    if *id == text("t1") { ("Dig", 1) } else { ("Pour", 2) }
-}
-
-impl Store {
-    fn by_day(&self, p: &[Value]) -> Vec<Row> {
-        let mut sums: BTreeMap<(String, String), Row> = BTreeMap::new();
-        let counted = self
-            .reports
-            .iter()
-            .filter(|r| r[0] == p[0] && r[2] == p[1] && r[5] != text("voided"));
-        for report in counted {
-            for hour in self.hours.iter().filter(|h| h[..2] == report[..2]) {
-                let key = (plain(&report[3]), plain(&hour[4]));
-                let sum = sums
-                    .entry(key)
-                    .or_insert_with(|| vec![report[1].clone(), report[3].clone(), hour[4].clone(), Value::Int(0)]);
-                sum[3] = Value::Int(int(&sum[3]) + int(&hour[5]));
-            }
-        }
-        sums.into_values().collect()
-    }
-
-    fn report_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
-        match sql {
-            reports::LIST => {
-                let mut rows = select(&self.reports, |r| r[0] == p[0] && r[2] == p[1]);
-                rows.sort_by_key(|r| plain(&r[2]));
-                rows
-            }
-            reports::GET => select(&self.reports, |r| r[..2] == p[..2]),
-            reports::FIND => select(&self.reports, |r| r[0] == p[0] && r[2] == p[1] && r[3] == p[2]),
-            reports::ADD => {
-                self.reports
-                    .push([p, &[text("draft"), Value::Int(1), Value::Null]].concat());
-                Vec::new()
-            }
-            reports::EDIT => change(
-                &mut self.reports,
-                |r| r[..2] == p[..2] && (r[5] == text("draft") || r[5] == text("submitted")),
-                |r| r[6] = Value::Int(int(&r[6]) + 1),
-            ),
-            reports::MOVE => change(
-                &mut self.reports,
-                |r| r[..2] == p[..2] && r[5] == p[3],
-                |r| {
-                    r[5] = p[2].clone();
-                    r[6] = Value::Int(int(&r[6]) + 1);
-                    r[7] = p[4].clone();
-                },
-            ),
-            reports::DISCARD => {
-                let found = select(&self.reports, |r| r[..2] == p[..2] && r[5] == text("draft"));
-                self.reports.retain(|r| r[..2] != p[..2] || r[5] != text("draft"));
-                found.into_iter().map(|r| vec![r[0].clone()]).collect()
-            }
-            reports::PRINTED_HOURS => self.printed_hours(p),
-            reports::PRINTED_PROGRESS => self.printed_progress(p),
-            reports::HOURS => {
-                let mut rows = of(&self.hours, p);
-                rows.sort_by_key(|h| (plain(&h[0]), plain(&h[1]), plain(&h[2])));
-                rows
-            }
-            reports::CLEAR_HOURS => {
-                self.hours.retain(|h| h[..2] != p[..2]);
-                Vec::new()
-            }
-            reports::ADD_HOURS => {
-                self.hours.push(p.to_vec());
-                Vec::new()
-            }
-            reports::BY_DAY => self.by_day(p),
-            reports::REPORTED => {
-                let on_task = self.hours.iter().filter(|h| h[0] == p[0] && h[3] == p[1]);
-                vec![vec![Value::Int(on_task.map(|h| int(&h[5])).sum())]]
-            }
-            _ => self.detail_rows(sql, p),
-        }
-    }
-
-    fn printed_hours(&self, p: &[Value]) -> Vec<Row> {
-        let mut rows: Vec<(String, i64, i64, Row)> = of(&self.hours, p)
-            .into_iter()
-            .map(|h| {
-                let (task, sort) = task_named(&h[1]);
-                let kind = self.kinds.iter().find(|k| k[0] == p[0] && k[1] == h[2]).unwrap();
-                let worker = name_of(&h[0]);
-                let row = vec![text(&worker), text(task), kind[2].clone(), h[3].clone()];
-                (worker, sort, int(&kind[3]), row)
-            })
-            .collect();
-        rows.sort_by_key(|(worker, task, kind, _)| (worker.clone(), *task, *kind));
-        rows.into_iter().map(|(.., row)| row).collect()
-    }
-
-    fn printed_progress(&self, p: &[Value]) -> Vec<Row> {
-        let mut rows = of(&self.progress, p);
-        rows.sort_by_key(|g| task_named(&g[0]).1);
-        rows.into_iter()
-            .map(|g| vec![text(task_named(&g[0]).0), g[1].clone()])
-            .collect()
-    }
-
-    fn detail_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
-        match sql {
-            reports::PROGRESS => of(&self.progress, p),
-            reports::CLEAR_PROGRESS => {
-                self.progress.retain(|g| g[..2] != p[..2]);
-                Vec::new()
-            }
-            reports::ADD_PROGRESS => {
-                self.progress.push(p.to_vec());
-                Vec::new()
-            }
-            reports::WEATHER => of(&self.weather, p),
-            reports::CLEAR_WEATHER => {
-                self.weather.retain(|w| w[..2] != p[..2]);
-                Vec::new()
-            }
-            reports::ADD_WEATHER => {
-                self.weather.push(p.to_vec());
-                Vec::new()
-            }
-            reports::ISSUES => of(&self.issues, p)
-                .into_iter()
-                .map(|i| vec![text(&int(&i[0]).to_string()), i[1].clone()])
-                .collect(),
-            reports::CLEAR_ISSUES => {
-                self.issues.retain(|i| i[..2] != p[..2]);
-                Vec::new()
-            }
-            reports::ADD_ISSUE => {
-                self.issues.push(p.to_vec());
-                Vec::new()
-            }
-            reports::CLEAR_PHOTOS => {
-                self.photos.retain(|f| f[0] != p[0] || f[2] != p[1]);
-                Vec::new()
-            }
-            reports::ADD_PHOTO => {
-                self.photos.push(p.to_vec());
-                Vec::new()
-            }
-            reports::PHOTOS => select(&self.photos, |f| f[0] == p[0] && f[2] == p[1])
-                .into_iter()
-                .filter_map(|f| {
-                    let file = self.files.iter().find(|a| a[1] == f[0])?;
-                    Some(vec![f[0].clone(), f[2].clone(), file[3].clone(), file[4].clone()])
-                })
-                .collect(),
-            attachments::ADD => {
-                self.files.push(p.to_vec());
-                Vec::new()
-            }
-            _ => Vec::new(),
-        }
-    }
-}
-
-impl Tx for Store {
-    fn run(&mut self, sql: &'static str, p: &[Value]) -> Result<Vec<Row>, Fail> {
-        if let Some(rows) = self.trail.run(sql, p) {
-            return Ok(rows);
-        }
-        let known = |ids: &[&str]| p[0] == text("o1") && ids.iter().any(|id| p[1] == text(id));
-        let job = |status: &str| vec![vec![p[1].clone(), text("p1"), text("J-1"), text(status)]];
-        let task = |job: &str| vec![vec![p[1].clone(), text(job)]];
-        Ok(match sql {
-            jobs::GET if known(&["j1", "j2"]) => job("open"),
-            jobs::GET if known(&["jp"]) => job("proposed"),
-            workers::GET if known(&["ada", "bo"]) => vec![vec![p[1].clone()]],
-            tasks::GET if known(&["t1", "t2"]) => task("j1"),
-            tasks::GET if known(&["t9"]) => task("j2"),
-            tasks::ARCHIVE => {
-                self.archived.push(p[1].clone());
-                vec![vec![p[1].clone()]]
-            }
-            series::NEXT => {
-                self.last += 1;
-                vec![vec![Value::Int(self.last)]]
-            }
-            reports::KINDS => {
-                let mut rows = select(&self.kinds, |kind| kind[0] == p[0]);
-                rows.sort_by_key(|kind| (int(&kind[2]), plain(&kind[0])));
-                rows
-            }
-            reports::KIND => of(&self.kinds, p).into_iter().map(|_| vec![p[1].clone()]).collect(),
-            reports::KIND_SAVE => {
-                self.kinds.retain(|kind| kind[..2] != p[..2]);
-                self.kinds.push(p.to_vec());
-                Vec::new()
-            }
-            _ => self.report_rows(sql, p),
-        })
-    }
-}
+use openworks_core::{Row, Value};
+use report_store::{Store, plain};
+use table::text;
 
 type TestHost = memory::TestHost<Store>;
+
+fn read(host: &TestHost, path: &str, body: &str) -> String {
+    let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
+    if !path.starts_with("/daily-reports/set-") || line.contains('\t') {
+        return body.to_owned();
+    }
+    let store = host.store();
+    let version = store
+        .reports
+        .iter()
+        .find(|r| r[1] == text(line.trim()))
+        .map_or(1, |r| match r[6] {
+            Value::Int(version) => version,
+            _ => 1,
+        });
+    format!("{}\t{version}\n{rest}", line.trim())
+}
 
 fn report(id: &str, day: &str, number: u8, version: u8) -> String {
     listed(id, day, number, "draft", version)
@@ -290,7 +70,7 @@ fn reported(post: impl Fn(&str, &str, &str) -> Response) -> String {
 fn the_company_keeps_its_own_kinds_of_hour() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
 
     kinds(post);
     assert_eq!(
@@ -321,7 +101,7 @@ fn the_company_keeps_its_own_kinds_of_hour() {
 fn a_job_has_one_numbered_report_a_day() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
 
     let tuesday = ok(post("/daily-reports/save", "member", "j1\n2026-01-06"));
     let monday = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
@@ -351,7 +131,7 @@ fn a_job_has_one_numbered_report_a_day() {
 fn a_report_holds_hours_per_worker_task_and_kind_and_each_edit_is_a_new_version() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     kinds(post);
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
 
@@ -377,7 +157,7 @@ fn a_report_holds_hours_per_worker_task_and_kind_and_each_edit_is_a_new_version(
 fn hours_name_a_known_worker_a_task_of_the_job_a_kind_and_more_than_none() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = reported(post);
 
     for (who, lines, status) in [
@@ -420,7 +200,7 @@ fn hours_name_a_known_worker_a_task_of_the_job_a_kind_and_more_than_none() {
 fn hours_are_worked_out_from_a_start_an_end_and_a_break_past_midnight_too_or_typed() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     kinds(post);
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
     let set = |lines: &str| post("/daily-reports/set-hours", "member", &format!("{id}\n{lines}"));
@@ -470,7 +250,7 @@ fn hours_are_worked_out_from_a_start_an_end_and_a_break_past_midnight_too_or_typ
 fn the_same_worker_on_overlapping_times_on_two_jobs_saves() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     kinds(post);
     let first = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
     let second = ok(post("/daily-reports/save", "owner", "j2\n2026-01-05"));
@@ -486,7 +266,7 @@ fn the_same_worker_on_overlapping_times_on_two_jobs_saves() {
 fn a_report_declares_progress_per_task() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
 
     let set = |lines: &str| post("/daily-reports/set-progress", "member", &format!("{id}\n{lines}"));
@@ -523,7 +303,7 @@ fn a_report_declares_progress_per_task() {
 fn a_job_s_hours_add_up_by_day_and_kind_without_voided_reports() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     kinds(post);
     let mut ids = Vec::new();
     for (day, hours) in [
@@ -568,7 +348,7 @@ fn status_of(host: &TestHost, id: &str) -> Option<String> {
 fn a_report_takes_every_step_of_its_statechart_and_no_other() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     kinds(post);
     let reach: [(&str, &[&str]); 4] = [
         ("draft", &[]),
@@ -618,7 +398,7 @@ fn a_report_takes_every_step_of_its_statechart_and_no_other() {
 fn only_a_submitted_report_is_voided_and_an_approved_one_is_reopened_first() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = reported(post);
     let void = |id: &str| post("/daily-reports/void", "owner", &format!("{id}\nRained off"));
 
@@ -645,7 +425,7 @@ fn only_a_submitted_report_is_voided_and_an_approved_one_is_reopened_first() {
 fn a_report_is_voided_with_a_reason_and_restored_by_someone_who_approves() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
     ok(post("/daily-reports/submit", "member", &id));
     let reason = format!("{id}\nWrong day");
@@ -685,7 +465,7 @@ fn a_report_is_voided_with_a_reason_and_restored_by_someone_who_approves() {
 fn a_draft_is_discarded_with_its_details_and_nothing_else_is() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = reported(post);
     let kept = ok(post("/daily-reports/save", "owner", "j1\n2026-01-06"));
     ok(post(
@@ -768,7 +548,7 @@ fn sample(post: impl Fn(&str, &str, &str) -> Response) -> String {
 fn an_approved_report_prints_from_its_template_as_its_golden() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = sample(post);
     ok(post("/daily-reports/approve", "manager", &id));
 
@@ -783,7 +563,7 @@ fn an_approved_report_prints_from_its_template_as_its_golden() {
 fn a_voided_report_prints_its_reason_as_its_golden() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = sample(post);
     ok(post("/daily-reports/set-hours", "owner", &id));
     ok(post("/daily-reports/set-progress", "owner", &id));
@@ -805,7 +585,7 @@ fn a_voided_report_prints_its_reason_as_its_golden() {
 fn a_task_with_hours_reported_on_it_is_not_archived() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = reported(post);
 
     let kept = post("/tasks/archive", "owner", "t1");
@@ -820,7 +600,7 @@ fn a_task_with_hours_reported_on_it_is_not_archived() {
 fn a_report_holds_weather_intervals_that_do_not_overlap() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
 
     let set = |lines: &str| post("/daily-reports/set-weather", "member", &format!("{id}\n{lines}"));
@@ -872,7 +652,7 @@ fn a_report_holds_weather_intervals_that_do_not_overlap() {
 fn a_report_raises_issues_in_order_and_replaces_them_on_each_save() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
 
     let set = |lines: &str| post("/daily-reports/set-issues", "member", &format!("{id}\n{lines}"));
@@ -904,7 +684,7 @@ fn a_report_raises_issues_in_order_and_replaces_them_on_each_save() {
 fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
     let add = "/daily-reports/photo-add";
     let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
     let photo = |task: &str, rest: &str| format!("{id}\n{task}\n{rest}");

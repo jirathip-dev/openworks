@@ -81,7 +81,7 @@ tables! {
     "project_members": ["project_id", "person_id", "role_key"],
     "jobs": [
         "job_id", "project_id", "number", "status", "at_site", "base_date", "work_days", "planned_start",
-        "planned_end", "actual_start", "actual_end", "remark", "finished_at", "deleted_at", "host_ref"
+        "planned_end", "actual_start", "actual_end", "remark", "finished_at", "deleted_at", "host_ref", "version"
     ],
     "job_orders": ["job_order_id", "job_id", "revision", "status", "issued_by", "issued_at"],
     "job_order_lines": ["job_order_id", "line", "body"],
@@ -113,4 +113,5 @@ tables! {
     ],
     "delivery_photos": ["attachment_id", "delivery_id"],
     "notifications": ["item_id", "person_id", "kind", "cause", "what", "why", "link", "at", "read_at", "resolved_at"],
+    "record_versions": ["record", "record_id", "number", "person_id", "operation", "at", "restores", "fields"],
 }
