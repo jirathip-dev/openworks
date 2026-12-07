@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use openworks_core::{
-    Call, Declaration, Fail, Mount, Reach, Record, ReportStatus, ReportStep, Row, Tx, Value, Who, Word,
+    Call, Declaration, Fail, Mount, Reach, Record, ReportStatus, ReportStep, Row, Tx, Value, Who, Word, clock_minutes,
 };
 use openworks_db::reports::{
     ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES, CLEAR_PHOTOS,
@@ -34,7 +34,7 @@ pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, quer
 pub const HOURS: Declaration =
     openworks_core::list!("hours", needs: Read, record: "report_hours", queries: [GET, jobs::GET, HOURS_SQL], hours);
 
-/// Sets a report's hours from its `id` line, then one line each of tab-separated `worker_id`, `task_id`, `kind` and `hours` (hundredths of an hour); answers its id.
+/// Sets a report's hours from its `id` line, then one line each of tab-separated `worker_id`, `task_id`, `kind`, `hours` (hundredths of an hour) and optionally `starts`, `ends` (`HH:MM`, an end before its start past midnight) and break minutes, which work the hours out; answers its id.
 pub const SET_HOURS: Declaration = openworks_core::write!(
     "set-hours",
     needs: Write,
@@ -193,7 +193,10 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn hours(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let id = body.trim();
     report(who, tx, id, Word::Read)?;
-    records(tx.run(HOURS_SQL, &[org(who), text(id)])?, &["task_id", "kind", "hours"])
+    records(
+        tx.run(HOURS_SQL, &[org(who), text(id)])?,
+        &["task_id", "kind", "hours", "starts", "ends", "break_minutes"],
+    )
 }
 
 fn set_hours(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -204,18 +207,28 @@ fn set_hours(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
     for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let [worker, task, kind, hours] = fields(line)?;
-        if !seen.insert((worker, task, kind)) {
+        let padded = line.to_owned() + &"\t".repeat(7_usize.saturating_sub(line.split('\t').count()));
+        let [worker, task, kind, typed, starts, ends, rest] = fields(&padded)?;
+        if !seen.insert(format!("{worker}\t{task}\t{kind}")) {
             return Err(Fail::Invalid(format!("{worker} has two lines of {kind} on {task}")));
         }
         first(tx.run(workers::GET, &[org(who), text(worker)])?)?;
         on_job(who, tx, task, &job_id)?;
         first(tx.run(KIND, &[org(who), text(kind)])?)?;
-        rows.push([text(worker), text(task), text(kind), reported(hours)?]);
+        let timed = match (starts.is_empty(), ends.is_empty()) {
+            (true, true) if rest.is_empty() => [reported(typed)?, Value::Null, Value::Null, Value::Int(0)],
+            (false, false) => crate::board::worked(typed, starts, ends, rest)?,
+            _ => {
+                return Err(Fail::Invalid(format!(
+                    "a line has a start and an end, or neither: {line}"
+                )));
+            }
+        };
+        rows.push([[text(worker), text(task), text(kind)].as_slice(), &timed].concat());
     }
     tx.run(CLEAR_HOURS, &[org(who), text(id)])?;
-    for [worker, task, kind, hours] in rows {
-        tx.run(ADD_HOURS, &[org(who), text(id), worker, task, kind, hours])?;
+    for row in rows {
+        tx.run(ADD_HOURS, &[[org(who), text(id)].as_slice(), &row].concat())?;
     }
     changed(tx.run(EDIT, &[org(who), text(id)])?)
 }
@@ -289,11 +302,9 @@ fn set_weather(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 }
 
 fn clock(time: &str) -> Result<String, Fail> {
-    let digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
-    match time.split_once(':') {
-        Some((h, m)) if digits(h) && digits(m) && h < "24" && m < "60" => Ok(time.to_owned()),
-        _ => Err(Fail::Invalid(format!("not an HH:MM time: {time}"))),
-    }
+    clock_minutes(time)
+        .map(|_| time.to_owned())
+        .ok_or_else(|| Fail::Invalid(format!("not an HH:MM time: {time}")))
 }
 
 fn issues(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {

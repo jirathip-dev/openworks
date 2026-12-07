@@ -3,7 +3,7 @@ use openworks_db::approvals::{KIND, PENDING};
 use openworks_db::deliveries::DUE;
 use openworks_db::equipment::{NEEDS, TIMELINE};
 use openworks_db::jobs::BOARD;
-use openworks_db::reports::{RAISED, UNDECIDED};
+use openworks_db::reports::{RAISED, SHIFTS, UNDECIDED};
 use openworks_db::seats::{BOOKED, LIST as SEATS};
 use openworks_db::tasks::LIST as TASKS;
 
@@ -11,11 +11,11 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
-    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, UNDECIDED, PENDING, KIND, DUE],
+    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, SHIFTS, UNDECIDED, PENDING, KIND, DUE],
     get,
 );
 
@@ -34,6 +34,15 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
                 if matches!(field(job, count), Some(Value::Int(n)) if *n > 0) {
                     items.push(vec![text(kind), text(&job.id.0), text(&starts)]);
                 }
+            }
+        }
+        for (job, _, day) in crate::board::clashing(&tx.run(SHIFTS, &[org(who), text(from), text(to)])?)? {
+            let shown = jobs.iter().any(|record| record.id.0 == job);
+            let listed = items
+                .iter()
+                .any(|item| item.first() == Some(&text("clash")) && item.get(1) == Some(&text(&job)));
+            if shown && !listed {
+                items.push(vec![text("clash"), text(&job), text(&day)]);
             }
         }
         for booking in crate::equipment::bookings(who, tx, from, to, Word::Write)? {

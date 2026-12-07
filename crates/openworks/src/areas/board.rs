@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use openworks_core::{Declaration, Fail, Mount, Reach, Readiness, Record, Row, Tx, Value, Who, Window, Word};
+use openworks_core::{Declaration, Fail, Mount, Reach, Readiness, Record, Row, Shift, Tx, Value, Who, Window, Word};
 use openworks_db::equipment::NEEDS;
 use openworks_db::jobs::BOARD as BOARD_SQL;
-use openworks_db::reports::RAISED;
+use openworks_db::reports::{RAISED, SHIFTS};
 use openworks_db::seats::{BOOKED, LIST as SEATS};
 use openworks_db::tasks::LIST as TASKS;
 
@@ -11,12 +11,12 @@ use crate::clients::{lines, org};
 use crate::jobs::{FIELDS, date, window};
 use crate::projects::{plain, reaching, record, text};
 
-/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs, issues (with those its reports raised on those days) and whether they are ready.
+/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs or overlapping reported hours, issues (with those its reports raised on those days) and whether they are ready.
 pub const BOARD: Declaration = openworks_core::list!(
     "board",
     needs: Read,
     record: "jobs",
-    queries: [BOARD_SQL, TASKS, SEATS, BOOKED, NEEDS, RAISED],
+    queries: [BOARD_SQL, TASKS, SEATS, BOOKED, NEEDS, RAISED, SHIFTS],
     board,
 );
 
@@ -28,6 +28,7 @@ pub(crate) fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record
     let jobs = tx.run(BOARD_SQL, &[org(who), text(&first), text(&last), scope.clone()])?;
     let booked = tx.run(BOOKED, &[org(who), text(&first), text(&last), scope.clone()])?;
     let needs = tx.run(NEEDS, &[org(who), scope])?;
+    let overlapping = clashing(&tx.run(SHIFTS, &[org(who), text(&first), text(&last)])?)?;
     jobs.into_iter()
         .map(|row| {
             let id = row.first().cloned().unwrap_or(Value::Null);
@@ -42,7 +43,7 @@ pub(crate) fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record
                     .iter()
                     .filter(|need| at(need, 1) == id && meets(need, days))
                     .count(),
-                clashes: clashes(&booked, &id),
+                clashes: clashes(&booked, &overlapping, &id),
                 reported: match raised.first().and_then(|row| row.first()) {
                     Some(Value::Int(n)) => usize::try_from(*n).unwrap_or(0),
                     _ => 0,
@@ -72,8 +73,8 @@ fn board_row(mut row: Row, filled: usize, readiness: Readiness) -> Result<Record
     record(row, &fields)
 }
 
-fn clashes(booked: &[Row], job: &Value) -> usize {
-    let mine: BTreeSet<(String, String)> = booked
+fn clashes(booked: &[Row], overlapping: &BTreeSet<(String, String, String)>, job: &Value) -> usize {
+    let mut mine: BTreeSet<(String, String)> = booked
         .iter()
         .filter(|day| at(day, 1) == *job && at(day, 2) != Value::Null)
         .map(|day| (plain(day.get(2)), plain(day.get(3))))
@@ -83,7 +84,50 @@ fn clashes(booked: &[Row], job: &Value) -> usize {
         .filter(|day| at(day, 1) != *job)
         .map(|day| (plain(day.get(2)), plain(day.get(3))))
         .collect();
-    mine.intersection(&elsewhere).count()
+    mine.retain(|pair| elsewhere.contains(pair));
+    let id = plain(Some(job));
+    mine.extend(
+        overlapping
+            .iter()
+            .filter(|(on, ..)| *on == id)
+            .map(|(_, worker, day)| (worker.clone(), day.clone())),
+    );
+    mine.len()
+}
+
+pub(crate) fn clashing(shifts: &[Row]) -> Result<BTreeSet<(String, String, String)>, Fail> {
+    let lines = shifts
+        .iter()
+        .map(|row| {
+            let shift = Shift::new(&plain(row.get(3)), &plain(row.get(4)))?;
+            Ok((plain(row.first()), plain(row.get(1)), plain(row.get(2)), shift))
+        })
+        .collect::<Result<Vec<_>, Fail>>()?;
+    let mut clashing = BTreeSet::new();
+    for (at, (job, worker, day, shift)) in lines.iter().enumerate() {
+        let overlapped = lines.iter().enumerate().any(|(other, (_, them, on, theirs))| {
+            other != at && them == worker && on == day && shift.overlaps(*theirs)
+        });
+        if overlapped {
+            clashing.insert((job.clone(), worker.clone(), day.clone()));
+        }
+    }
+    Ok(clashing)
+}
+
+pub(crate) fn worked(typed: &str, starts: &str, ends: &str, rest: &str) -> Result<[Value; 4], Fail> {
+    let rest = if rest.is_empty() {
+        0
+    } else {
+        crate::tasks::count("break minutes", rest)?
+    };
+    let typed = if typed.is_empty() {
+        None
+    } else {
+        Some(crate::tasks::count("hours", typed)?)
+    };
+    let hours = Shift::new(starts, ends)?.worked(rest, typed)?;
+    Ok([Value::Int(hours), text(starts), text(ends), Value::Int(rest)])
 }
 
 fn meets(need: &Row, days: Window) -> bool {

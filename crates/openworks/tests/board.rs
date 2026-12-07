@@ -26,6 +26,7 @@ struct Store {
     days: Vec<Row>,
     needs: Vec<Row>,
     raised: Vec<Row>,
+    shifts: Vec<Row>,
     trail: Trail,
 }
 
@@ -83,6 +84,7 @@ impl Default for Store {
                 row(&["o1", "n3", "j1", "-", "lift", "2026-01-06", "2026-01-06", "b1"]),
             ],
             raised: vec![row(&["o1", "j1", "2026-01-08"]), row(&["o1", "j1", "2026-01-08"])],
+            shifts: Vec::new(),
             trail: Trail::default(),
         }
     }
@@ -111,6 +113,9 @@ impl Tx for Store {
                     .filter(|issue| issue[..2] == p[..2] && between(&issue[2], &p[2], &p[3]));
                 vec![vec![Value::Int(i64::try_from(on_days.count()).unwrap())]]
             }
+            reports::SHIFTS => select(&self.shifts, |shift| {
+                shift[0] == p[0] && between(&shift[3], &p[1], &p[2])
+            }),
             _ => Vec::new(),
         })
     }
@@ -149,4 +154,30 @@ fn the_board_counts_each_job_s_tasks_and_crew_and_computes_its_clashes_issues_an
     );
     assert_eq!(host.store().trail.audits, 0);
     assert_eq!(host.store().trail.events.len(), 0);
+}
+
+#[test]
+fn the_board_counts_a_worker_s_reported_hours_that_overlap_on_a_day_across_jobs_as_a_clash() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let board = |body: &str| ok(send(&openworks, "/jobs/board", "viewer", body));
+    host.store().shifts = vec![
+        row(&["o1", "j1", "ada", "2026-01-08", "07:00", "15:00"]),
+        row(&["o1", "j2", "ada", "2026-01-08", "14:00", "18:00"]),
+        row(&["o1", "j1", "bo", "2026-01-08", "22:00", "06:00"]),
+        row(&["o1", "j2", "bo", "2026-01-08", "23:30", "01:00"]),
+        row(&["o1", "j1", "cy", "2026-01-08", "07:00", "12:00"]),
+        row(&["o1", "j2", "cy", "2026-01-08", "12:00", "16:00"]),
+        row(&["o1", "j1", "di", "2026-01-08", "07:00", "15:00"]),
+        row(&["o1", "j2", "di", "2026-01-09", "07:00", "15:00"]),
+    ];
+
+    let week = board("2026-01-05\n2026-01-09");
+    let rows: Vec<&str> = week.split(r#"{"id":"#).skip(1).collect();
+    assert_eq!(rows.len(), 2, "{week}");
+    assert!(rows[0].contains(r#","clashes":3,"issues":"clash,reported","#), "{week}");
+    assert!(rows[1].contains(r#","clashes":3,"#), "{week}");
+
+    let early = board("2026-01-05\n2026-01-06");
+    assert!(early.contains(r#","clashes":0,"issues":"","ready":1,"#), "{early}");
 }

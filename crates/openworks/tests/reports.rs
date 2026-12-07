@@ -118,7 +118,7 @@ impl Store {
             reports::PRINTED_PROGRESS => self.printed_progress(p),
             reports::HOURS => {
                 let mut rows = of(&self.hours, p);
-                rows.sort_by_key(|h| (plain(&h[1]), plain(&h[2]), plain(&h[3])));
+                rows.sort_by_key(|h| (plain(&h[0]), plain(&h[1]), plain(&h[2])));
                 rows
             }
             reports::CLEAR_HOURS => {
@@ -360,9 +360,9 @@ fn a_report_holds_hours_per_worker_task_and_kind_and_each_edit_is_a_new_version(
     assert_eq!(
         ok(post("/daily-reports/hours", "viewer", &id)),
         concat!(
-            r#"[{"id":"ada","task_id":"t1","kind":"overtime","hours":150,"ext":{}},"#,
-            r#"{"id":"ada","task_id":"t1","kind":"regular","hours":800,"ext":{}},"#,
-            r#"{"id":"bo","task_id":"t2","kind":"regular","hours":400,"ext":{}}]"#
+            r#"[{"id":"ada","task_id":"t1","kind":"overtime","hours":150,"starts":null,"ends":null,"break_minutes":0,"ext":{}},"#,
+            r#"{"id":"ada","task_id":"t1","kind":"regular","hours":800,"starts":null,"ends":null,"break_minutes":0,"ext":{}},"#,
+            r#"{"id":"bo","task_id":"t2","kind":"regular","hours":400,"starts":null,"ends":null,"break_minutes":0,"ext":{}}]"#
         )
     );
     assert_eq!(ok(post("/daily-reports/set-hours", "owner", &hours)), id);
@@ -414,6 +414,72 @@ fn hours_name_a_known_worker_a_task_of_the_job_a_kind_and_more_than_none() {
     assert_eq!(host.store().hours.len(), 1);
     assert_eq!(host.store().hours[0][5], Value::Int(800));
     assert_eq!(host.store().reports[0][6], Value::Int(4));
+}
+
+#[test]
+fn hours_are_worked_out_from_a_start_an_end_and_a_break_past_midnight_too_or_typed() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    kinds(post);
+    let id = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+    let set = |lines: &str| post("/daily-reports/set-hours", "member", &format!("{id}\n{lines}"));
+
+    let lines = [
+        "ada\tt1\tregular\t\t07:00\t15:00",
+        "ada\tt2\tregular\t\t22:00\t06:30\t30",
+        "bo\tt1\tregular\t750\t07:00\t15:00\t30",
+        "bo\tt2\tovertime\t125",
+    ];
+    assert_eq!(ok(set(&lines.join("\n"))), id);
+    assert_eq!(
+        ok(post("/daily-reports/hours", "viewer", &id)),
+        concat!(
+            r#"[{"id":"ada","task_id":"t1","kind":"regular","hours":800,"starts":"07:00","ends":"15:00","break_minutes":0,"ext":{}},"#,
+            r#"{"id":"ada","task_id":"t2","kind":"regular","hours":800,"starts":"22:00","ends":"06:30","break_minutes":30,"ext":{}},"#,
+            r#"{"id":"bo","task_id":"t1","kind":"regular","hours":750,"starts":"07:00","ends":"15:00","break_minutes":30,"ext":{}},"#,
+            r#"{"id":"bo","task_id":"t2","kind":"overtime","hours":125,"starts":null,"ends":null,"break_minutes":0,"ext":{}}]"#
+        )
+    );
+
+    let disagree = set("ada\tt1\tregular\t800\t07:00\t15:00\t30");
+    assert_eq!(
+        disagree.body,
+        "invalid: typed hours 8.00 disagree with 07:00 to 15:00 less a 30 minute break, 7.50"
+    );
+    for lines in [
+        "ada\tt1\tregular\t\t07:00",
+        "ada\tt1\tregular\t\t\t15:00",
+        "ada\tt1\tregular\t\t\t\t30",
+        "ada\tt1\tregular\t800\t\t\t30",
+        "ada\tt1\tregular\t\t7:00\t15:00",
+        "ada\tt1\tregular\t\t07:00\t24:00",
+        "ada\tt1\tregular\t\t07:00\t07:00",
+        "ada\tt1\tregular\t\t07:00\t08:00\t60",
+        "ada\tt1\tregular\t\t07:00\t08:00\t-5",
+        "ada\tt1\tregular\t\t07:00\t08:00\t0\textra",
+        "ada\tt1\tregular\t",
+    ] {
+        let answered = set(lines);
+        assert_eq!(answered.status, 400, "{lines}: {}", answered.body);
+    }
+    assert_eq!(host.store().hours.len(), 4);
+}
+
+#[test]
+fn the_same_worker_on_overlapping_times_on_two_jobs_saves() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    kinds(post);
+    let first = ok(post("/daily-reports/save", "owner", "j1\n2026-01-05"));
+    let second = ok(post("/daily-reports/save", "owner", "j2\n2026-01-05"));
+
+    let on_first = format!("{first}\nada\tt1\tregular\t\t07:00\t15:00");
+    let on_second = format!("{second}\nada\tt9\tregular\t\t14:00\t18:00");
+    assert_eq!(ok(post("/daily-reports/set-hours", "owner", &on_first)), first);
+    assert_eq!(ok(post("/daily-reports/set-hours", "owner", &on_second)), second);
+    assert_eq!(host.store().hours.len(), 2);
 }
 
 #[test]

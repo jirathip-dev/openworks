@@ -29,14 +29,17 @@ pub const MOVE: &str = "update works.daily_reports set status = $3, void_reason 
 pub const DISCARD: &str =
     "delete from works.daily_reports where org_id = $1 and report_id = $2 and status = 'draft' returning report_id";
 
-/// Lists a report's hours: worker, task, kind and hundredths of an hour.
-pub const HOURS: &str = "select worker_id, task_id, kind_key, hours from works.report_hours where org_id = $1 and report_id = $2 order by worker_id, task_id, kind_key";
+/// Lists a report's hours: worker, task, kind, hundredths of an hour, start, end and break minutes.
+pub const HOURS: &str = "select worker_id, task_id, kind_key, hours, starts, ends, break_minutes from works.report_hours where org_id = $1 and report_id = $2 order by worker_id, task_id, kind_key";
 
 /// Removes every hour of a report.
 pub const CLEAR_HOURS: &str = "delete from works.report_hours where org_id = $1 and report_id = $2";
 
-/// Adds a report's hours of a worker on a task by kind.
-pub const ADD_HOURS: &str = "insert into works.report_hours (org_id, report_id, worker_id, task_id, kind_key, hours) values ($1, $2, $3, $4, $5, $6)";
+/// Adds a report's hours of a worker on a task by kind, with the start, end and break minutes they were worked out from, if any.
+pub const ADD_HOURS: &str = "insert into works.report_hours (org_id, report_id, worker_id, task_id, kind_key, hours, starts, ends, break_minutes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+
+/// Lists the hours with a start and an end on reports not voided on the days from `$2` to `$3`: job, worker, day, start and end.
+pub const SHIFTS: &str = "select r.job_id, h.worker_id, r.day, h.starts, h.ends from works.report_hours h join works.daily_reports r on r.org_id = h.org_id and r.report_id = h.report_id where h.org_id = $1 and r.day between $2 and $3 and r.status <> 'voided' and h.starts is not null order by r.day, h.worker_id, r.job_id, h.starts";
 
 /// Lists a report's declared progress: task and percent.
 pub const PROGRESS: &str =

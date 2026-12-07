@@ -26,6 +26,7 @@ struct Store {
     days: Vec<Row>,
     reports: Vec<Row>,
     approvals: Vec<Row>,
+    shifts: Vec<Row>,
     trail: Trail,
 }
 
@@ -76,6 +77,7 @@ impl Default for Store {
                 row(&["o1", "a1", "job_order", "j1", "ada", "", "-", "-"]),
                 row(&["o1", "a2", "handover", "j2", "ada", "", "-", "-"]),
             ],
+            shifts: Vec::new(),
             trail: Trail::default(),
         }
     }
@@ -111,6 +113,9 @@ impl Tx for Store {
             }),
             approvals::PENDING => select(&self.approvals, |approval| approval[0] == p[0]),
             approvals::KIND if p[1] == text("handover") => vec![vec![text("no")]],
+            reports::SHIFTS => select(&self.shifts, |shift| {
+                shift[0] == p[0] && key(&p[1]) <= key(&shift[3]) && key(&shift[3]) <= key(&p[2])
+            }),
             _ => Vec::new(),
         })
     }
@@ -158,4 +163,28 @@ fn today_refuses_days_out_of_order_and_leaves_out_an_approval_of_no_known_kind()
         .push(row(&["o1", "a3", "gone", "j1", "ada", "", "-", "-"]));
     let today = ok(send(&openworks, "/today/get", "owner", WEEK));
     assert!(today.ends_with("approval\ta2\thandover"), "{today}");
+}
+
+#[test]
+fn today_lists_a_clash_on_a_job_under_way_whose_worker_s_reported_hours_overlap_another_job_s() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let today = |credential: &str| ok(send(&openworks, "/today/get", credential, WEEK));
+    host.store().shifts = vec![
+        row(&["o1", "j0", "bo", "2026-01-08", "20:00", "02:00"]),
+        row(&["o1", "j2", "bo", "2026-01-08", "23:00", "07:00"]),
+        row(&["o1", "j1", "cy", "2026-01-08", "01:00", "09:00"]),
+    ];
+
+    let owner = today("owner");
+    assert!(
+        owner.contains("clash\tj2\t2026-01-07\nclash\tj0\t2026-01-08\ndraft"),
+        "{owner}"
+    );
+    assert_eq!(owner.matches("clash\tj2").count(), 1, "{owner}");
+    assert_eq!(
+        today("member"),
+        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\ndraft\tr1\t2026-01-05"
+    );
+    assert_eq!(today("viewer"), "");
 }

@@ -91,6 +91,66 @@ fn the_database_refuses_weather_that_overlaps_or_is_not_a_clock_time() {
 }
 
 #[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
+fn the_database_keeps_hours_times_and_lists_the_timed_lines_of_reports_not_voided_on_the_days() {
+    let url = database_url();
+    let files = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("shifts-files");
+    let store = &Store::connect(&url, files).unwrap();
+    store.migrate().unwrap();
+    let org = text(&store.id().0);
+    let hours = |report: &str, worker: &str, times: [Value; 3]| -> Vec<Value> {
+        let line = [
+            org.clone(),
+            text(report),
+            text(worker),
+            text("t1"),
+            text("regular"),
+            Value::Int(400),
+        ];
+        [line.as_slice(), &times].concat()
+    };
+    let timed = |starts: &str, ends: &str, rest: i64| [text(starts), text(ends), Value::Int(rest)];
+    let typed = [Value::Null, Value::Null, Value::Int(0)];
+    let mut shifts = Vec::new();
+    let mut listed = Vec::new();
+    store
+        .transact(&mut |tx| {
+            for statement in &SEED[..8] {
+                tx.run(statement, std::slice::from_ref(&org))?;
+            }
+            tx.run(reports::ADD_HOURS, &hours("r5", "ada", timed("07:00", "15:00", 30)))?;
+            tx.run(reports::ADD_HOURS, &hours("r8", "ada", timed("22:00", "06:00", 0)))?;
+            tx.run(reports::ADD_HOURS, &hours("r7", "ada", timed("07:00", "15:00", 0)))?;
+            tx.run(reports::ADD_HOURS, &hours("r6", "bo", typed.clone()))?;
+            shifts = tx.run(reports::SHIFTS, &[org.clone(), text("2026-01-05"), text("2026-01-07")])?;
+            listed = tx.run(reports::HOURS, &[org.clone(), text("r6")])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let shift = |job: &str, starts: &str, ends: &str| -> Row {
+        vec![text(job), text("ada"), text("2026-01-05"), text(starts), text(ends)]
+    };
+    assert_eq!(shifts, [shift("j1", "07:00", "15:00"), shift("j2", "22:00", "06:00")]);
+    let untimed = [text("bo"), text("t1"), text("regular"), Value::Int(400)];
+    assert_eq!(listed, [[untimed.as_slice(), &typed].concat()]);
+
+    let refused = [
+        [text("07:00"), Value::Null, Value::Int(0)],
+        [text("7:00"), text("15:00"), Value::Int(0)],
+        [text("07:00"), text("24:00"), Value::Int(0)],
+        [text("07:00"), text("15:00"), Value::Int(-5)],
+        [Value::Null, Value::Null, Value::Int(30)],
+    ]
+    .map(|times| {
+        store
+            .transact(&mut |tx| tx.run(reports::ADD_HOURS, &hours("r6", "ada", times.clone())).map(drop))
+            .is_err()
+    });
+    assert_eq!(refused, [true; 5]);
+}
+
+#[test]
 fn the_database_lists_undecided_reports_up_to_a_day_and_only_on_the_member_s_projects_when_reach_is_limited() {
     let Ok(url) = env::var("OPENWORKS_TEST_DATABASE_URL") else {
         return;
