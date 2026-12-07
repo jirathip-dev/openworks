@@ -288,7 +288,7 @@ const plannerJob = {
           row("f1", "Project", null, "Harbour depot refit"),
           row("f2", "Site", null, "Bay 4"),
           row("f3", "Crew", null, "Crew A · 4"),
-          row("f4", "Days", null, "30 Nov to 4 Dec"),
+          row("f4", "Days", null, "Mon 30 Nov to Fri 4 Dec"),
           row("f5", "Equipment", null, "Lift L-2, Van V-1"),
           row("f6", "Reports", null, "3 of 5", { tap: { open: "/jobs/1042/reports" }, accessory: "chevron" }),
         ]),
@@ -350,12 +350,12 @@ const jobColumns = [
   { id: "project", label: "Project", kind: "text", phone: "meta" },
   { id: "site", label: "Site", kind: "text", phone: "hide" },
   { id: "crew", label: "Crew", kind: "text", phone: "value" },
-  { id: "start", label: "Start", kind: "date", phone: "hide" },
-  { id: "end", label: "End", kind: "date", phone: "hide" },
+  { id: "days", label: "Days", kind: "text", phone: "hide", width: 24 },
   { id: "status", label: "Status", kind: "tone", phone: "tag" },
+  { id: "documents", label: "Documents", kind: "tone", phone: "meta" },
   { id: "done", label: "Done", kind: "bar", unit: "%", digits: 0, max: 100, phone: "hide" },
 ];
-const job = (id, j, project, site, crew, start, end, status, tone, done) => ({ id, cells: { job: j, project, site, crew, start, end, status: { text: status, tone }, done }, tap: { open: `/jobs/${id}` } });
+const job = (id, j, project, site, crew, days, status, tone, done) => ({ id, cells: { job: j, project, site, crew, days, status: { text: status, tone }, done }, tap: { open: `/jobs/${id}` } });
 
 const plannerTable = {
   name: "planner-table",
@@ -374,15 +374,14 @@ const plannerTable = {
         title: "Jobs",
         columns: jobColumns,
         rows: [
-          job("1042", "Install, Bay 4", "Harbour depot refit", "Bay 4", "Crew A", "2026-11-30", "2026-12-04", "on site", "working", 60),
-          job("1044", "Install, Bay 6", "Harbour depot refit", "Bay 6", "Crew A", "2026-12-07", "2026-12-10", "planned", "info", 0),
-          job("1046", "Strip-out, Block A", "Elm Street housing", "Block A", "Crew B", "2026-11-30", "2026-12-01", "behind", "warn", 70),
-          job("1049", "Prep, Block B", "Elm Street housing", "Block B", "Crew B", "2026-12-08", "2026-12-10", "planned", "info", 0),
-          job("1051", "Inspection, Library", "Civic library upgrade", "Main hall", "Crew C", "2026-12-01", "2026-12-03", "on site", "working", 30),
-          job("1053", "Handover", "Riverside clinic", "Ward wing", "Crew D", "2026-11-30", "2026-11-30", "done", "ok", 100),
-          job("1055", "Gatehouse repair", "Harbour depot refit", "Gatehouse", "", "2026-12-07", "2026-12-08", "no crew", "bad", 0),
+          job("1042", "Install, Bay 4", "Harbour depot refit", "Bay 4", "Crew A", "Mon 30 Nov to Fri 4 Dec", "on site", "working", 60),
+          job("1046", "Strip-out, Block A", "Elm Street housing", "Block A", "Crew B", "Mon 30 Nov to Tue 1 Dec", "behind", "warn", 70),
+          job("1053", "Handover", "Riverside clinic", "Ward wing", "Crew D", "Mon 30 Nov", "done", "ok", 100),
+          job("1051", "Inspection, Library", "Civic library upgrade", "Main hall", "Crew C", "Tue 1 Dec to Thu 3 Dec", "on site", "working", 30),
+          job("1044", "Install, Bay 6", "Harbour depot refit", "Bay 6", "Crew A", "Mon 7 Dec to Thu 10 Dec", "planned", "info", 0),
+          job("1055", "Gatehouse repair", "Harbour depot refit", "Gatehouse", "", "Mon 7 Dec to Tue 8 Dec", "no crew", "bad", 0),
+          job("1049", "Prep, Block B", "Elm Street housing", "Block B", "Crew B", "Tue 8 Dec to Thu 10 Dec", "planned", "info", 0),
         ],
-        sort: { by: "start", dir: "asc" },
         filter: true,
         select: { actions: [{ action: "assign", label: "assign crew" }, { action: "shift", label: "move days" }] },
         export: ["csv", "xlsx"],

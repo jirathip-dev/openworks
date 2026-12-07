@@ -22,16 +22,37 @@ struct Store {
     documents: Vec<Row>,
     required: Vec<Row>,
     files: Vec<Row>,
+    sat: Vec<(Value, Value)>,
     trail: Trail,
 }
 
-const JOB_DAYS: [(&str, Option<(&str, &str)>); 2] = [("j1", Some(("2026-03-14", "2026-03-18"))), ("j2", None)];
+const JOB_DAYS: [(&str, Option<(&str, &str)>); 4] = [
+    ("j1", Some(("2026-03-14", "2026-03-18"))),
+    ("j2", None),
+    ("j3", Some(("2026-03-16", "2026-03-20"))),
+    ("j4", Some(("2026-03-23", "2026-03-27"))),
+];
 
-const SEATS: [[&str; 4]; 4] = [
+const SEATS: [[&str; 4]; 9] = [
     ["s1", "j1", "Lead", "w1"],
     ["s2", "j1", "Rigger", "w2"],
     ["s3", "j1", "Hand", ""],
     ["s4", "j2", "Lead", "w1"],
+    ["s5", "j3", "Lead", "w3"],
+    ["s6", "j4", "Hand", "w5"],
+    ["s7", "j4", "Hand", "w6"],
+    ["s8", "j4", "Hand", "w7"],
+    ["s9", "j4", "Lead", "w3"],
+];
+
+const WORKERS: [(&str, &str, i64); 7] = [
+    ("w1", "Ana Silva", 1),
+    ("w2", "Ben Okafor", 1),
+    ("w3", "Lena Kovac", 1),
+    ("w4", "Sam Ito", 0),
+    ("w5", "Marco Bianchi", 1),
+    ("w6", "Priya Nair", 1),
+    ("w7", "Tomás Reyes", 1),
 ];
 
 fn day(value: Option<&str>) -> Value {
@@ -77,6 +98,48 @@ impl Store {
         rows
     }
 
+    fn seats(&self) -> Vec<Row> {
+        SEATS
+            .iter()
+            .map(|seat| {
+                let worker = if seat[3].is_empty() { Value::Null } else { text(seat[3]) };
+                let worker = (self.sat.iter().rev())
+                    .find(|(id, _)| *id == text(seat[0]))
+                    .map_or(worker, |(_, worker)| worker.clone());
+                vec![text(seat[0]), text(seat[1]), text(seat[2]), worker, Value::Null]
+            })
+            .collect()
+    }
+
+    fn seated(&mut self, sql: &str, p: &[Value]) -> Option<Vec<Row>> {
+        Some(match sql {
+            seats::LIST => (self.seats().into_iter())
+                .filter(|seat| p[0] == text("o1") && seat[1] == p[1])
+                .collect(),
+            seats::GET => (self.seats().into_iter())
+                .filter(|seat| p[0] == text("o1") && seat[0] == p[1])
+                .collect(),
+            seats::SAVE => {
+                self.sat.push((p[1].clone(), p[4].clone()));
+                vec![vec![p[1].clone()]]
+            }
+            seats::ELSEWHERE => self.elsewhere(p),
+            _ => return None,
+        })
+    }
+
+    fn elsewhere(&self, p: &[Value]) -> Vec<Row> {
+        (self.seats().into_iter())
+            .filter(|seat| seat[1] != p[1] && seat[3] != Value::Null)
+            .filter_map(|seat| {
+                let (job, days) = JOB_DAYS.iter().find(|(id, _)| seat[1] == text(id))?;
+                let (start, end) = (*days)?;
+                (start <= on(&p[3]) && end >= on(&p[2]))
+                    .then(|| vec![seat[3].clone(), text(job), text(start), text(end)])
+            })
+            .collect()
+    }
+
     fn earlier(&self, p: &[Value]) -> Vec<Row> {
         let mine = |o: &&Row| o[0] == p[0] && o[2..4] == p[1..3];
         let mut rows: Vec<Row> = (self.documents.iter().filter(mine))
@@ -102,28 +165,49 @@ fn cols(parts: &[(&Row, &[usize])]) -> Row {
         .collect()
 }
 
+fn on(value: &Value) -> &str {
+    match value {
+        Value::Text(day) => day,
+        _ => "",
+    }
+}
+
+fn job_row(id: &str, days: Option<(&str, &str)>) -> Row {
+    let mut row = vec![Value::Null; 14];
+    row[0] = text(id);
+    row[7] = day(days.map(|d| d.0));
+    row[8] = day(days.map(|d| d.1));
+    row
+}
+
 fn fixed(sql: &str, p: &[Value]) -> Option<Vec<Row>> {
     let mine = p[0] == text("o1");
     Some(match sql {
         jobs::GET => JOB_DAYS
             .iter()
             .filter(|(id, _)| mine && p[1] == text(id))
-            .map(|(id, days)| {
-                let mut row = vec![Value::Null; 14];
-                row[0] = text(id);
-                row[7] = day(days.map(|d| d.0));
-                row[8] = day(days.map(|d| d.1));
-                row
-            })
+            .map(|(id, days)| job_row(id, *days))
+            .collect(),
+        jobs::BOARD => JOB_DAYS
+            .iter()
+            .filter(|(_, days)| mine && days.is_some_and(|(start, end)| start <= on(&p[2]) && end >= on(&p[1])))
+            .map(|(id, days)| job_row(id, *days))
             .collect(),
         orgs::UTC_OFFSET => vec![vec![Value::Int(7 * 60)]],
-        workers::GET if mine && (p[1] == text("w1") || p[1] == text("w2")) => vec![vec![p[1].clone()]],
-        seats::LIST => SEATS
+        workers::GET if mine && WORKERS.iter().any(|(id, ..)| p[1] == text(id)) => vec![vec![p[1].clone()]],
+        workers::LIST if mine => WORKERS
             .iter()
-            .filter(|seat| mine && p[1] == text(seat[1]))
-            .map(|seat| {
-                let worker = if seat[3].is_empty() { Value::Null } else { text(seat[3]) };
-                vec![text(seat[0]), text(seat[1]), text(seat[2]), worker, Value::Null]
+            .map(|(id, name, active)| {
+                let team = text(&format!("crew-{id}"));
+                vec![
+                    text(id),
+                    text(name),
+                    Value::Null,
+                    team,
+                    Value::Null,
+                    Value::Null,
+                    Value::Int(*active),
+                ]
             })
             .collect(),
         _ => return None,
@@ -155,7 +239,7 @@ impl Store {
 impl Tx for Store {
     fn run(&mut self, sql: &'static str, p: &[Value]) -> Result<Vec<Row>, Fail> {
         let rows = self.trail.run(sql, p).or_else(|| fixed(sql, p));
-        if let Some(rows) = rows.or_else(|| self.imports(sql, p)) {
+        if let Some(rows) = rows.or_else(|| self.imports(sql, p)).or_else(|| self.seated(sql, p)) {
             return Ok(rows);
         }
         Ok(match sql {
@@ -383,6 +467,111 @@ fn the_crew_read_judges_each_required_type_on_the_job_s_days() {
         renewed.contains(r#""id":"s2","worker_id":"w2","title":"Rigger","chip":"valid""#),
         "{renewed}"
     );
+}
+
+fn crewed(openworks: &Openworks<&TestHost>) {
+    setup(openworks);
+    for (who, body) in [("manager", "j3\n\tfirst_aid"), ("manager", "j4\n\tfirst_aid")] {
+        ok(send(openworks, "/documents/require", who, body));
+    }
+    for body in [
+        "w1\nfirst_aid\n2026-03-16",
+        "w2\nfirst_aid\n2026-03-14",
+        "w3\nfirst_aid\n2026-03-25",
+        "w3\nrigging\n",
+        "w5\nfirst_aid\n2026-03-12",
+        "w7\nfirst_aid\n2026-03-16",
+    ] {
+        ok(send(
+            openworks,
+            "/documents/upload",
+            "owner",
+            &format!("{body}\n\n\ncard.pdf\nx"),
+        ));
+    }
+}
+
+#[test]
+fn each_candidate_shows_the_chip_the_seat_shows_once_they_are_seated() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    host.set_clock(MARCH_9_UTC - T0);
+    crewed(&openworks);
+
+    let hand = ok(post("/documents/candidates", "viewer", "s3"));
+    let head = r#"{"seat_id":"s3","title":"Hand","starts_on":"2026-03-14","ends_on":"2026-03-18","candidates":[{"id":"w3","name":"Lena Kovac","team_id":"crew-w3","chip":"valid","booked_job_id":"j3","booked_from":"2026-03-16","booked_to":"2026-03-20","ext":{}},{"id":"w5","name":"Marco Bianchi","team_id":"crew-w5","chip":"not_valid","booked_job_id":null"#;
+    assert!(hand.starts_with(head), "{hand}");
+    for need in [
+        r#""id":"w5/first_aid","worker_id":"w5","type":"first_aid","standing":"before""#,
+        r#""id":"w6/first_aid","worker_id":"w6","type":"first_aid","standing":"missing""#,
+        r#""id":"w7/first_aid","worker_id":"w7","type":"first_aid","standing":"during""#,
+    ] {
+        assert!(hand.contains(need), "{need} {hand}");
+    }
+    for gone in [r#""id":"w1""#, r#""id":"w2""#, r#""id":"w4""#, "w3/rigging"] {
+        assert!(!hand.contains(gone), "{gone} {hand}");
+    }
+
+    for (seat, title, picked) in [
+        (
+            "s3",
+            "Hand",
+            [
+                ("w3", "valid"),
+                ("w5", "not_valid"),
+                ("w6", "not_valid"),
+                ("w7", "expiring"),
+            ]
+            .as_slice(),
+        ),
+        (
+            "s2",
+            "Rigger",
+            [("w3", "valid"), ("w5", "not_valid"), ("w6", "not_valid")].as_slice(),
+        ),
+    ] {
+        let offered = ok(post("/documents/candidates", "viewer", seat));
+        assert_eq!(offered.matches(r#"","name":"#).count(), picked.len(), "{offered}");
+        for (worker, chip) in picked {
+            let candidate = format!(r#"{{"id":"{worker}","name":"#);
+            let shown = offered
+                .split(&candidate)
+                .nth(1)
+                .and_then(|rest| rest.split(r#""chip":""#).nth(1));
+            assert!(
+                shown.is_some_and(|rest| rest.starts_with(&format!("{chip}\""))),
+                "{worker} {chip} {offered}"
+            );
+            ok(post(
+                "/seats/save",
+                "manager",
+                &format!("{seat}\nj1\n{title}\n{worker}\n"),
+            ));
+            let crew = ok(post("/documents/crew", "viewer", "j1"));
+            let seated =
+                format!(r#"{{"id":"{seat}","worker_id":"{worker}","title":"{title}","chip":"{chip}","ext":{{}}}}"#);
+            assert!(crew.contains(&seated), "{seated} {crew}");
+        }
+    }
+    assert_eq!(post("/documents/candidates", "viewer", "s99").status, 404);
+}
+
+#[test]
+fn the_requirements_read_counts_each_job_s_seated_not_valid_and_expiring_seats() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |body: &str| send(&openworks, "/documents/requirements", "viewer", body);
+    host.set_clock(MARCH_9_UTC - T0);
+    crewed(&openworks);
+
+    let count = |job: &str, seated: u8, not_valid: u8, expiring: u8| {
+        format!(r#"{{"id":"{job}","seated":{seated},"not_valid":{not_valid},"expiring":{expiring},"ext":{{}}}}"#)
+    };
+    let march = [count("j1", 2, 1, 1), count("j3", 1, 0, 0), count("j4", 4, 3, 1)];
+    assert_eq!(ok(post("2026-03-01\n2026-03-31")), format!("[{}]", march.join(",")));
+    assert_eq!(ok(post("2026-03-21\n2026-03-31")), format!("[{}]", march[2]));
+    assert_eq!(post("2026-03-31\n2026-03-01").status, 400);
 }
 
 #[test]

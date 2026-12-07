@@ -131,22 +131,23 @@
           "phone": "value"
         },
         {
-          "id": "start",
-          "label": "Start",
-          "kind": "date",
-          "phone": "hide"
-        },
-        {
-          "id": "end",
-          "label": "End",
-          "kind": "date",
-          "phone": "hide"
+          "id": "days",
+          "label": "Days",
+          "kind": "text",
+          "phone": "hide",
+          "width": 24
         },
         {
           "id": "status",
           "label": "Status",
           "kind": "tone",
           "phone": "tag"
+        },
+        {
+          "id": "documents",
+          "label": "Documents",
+          "kind": "tone",
+          "phone": "meta"
         },
         {
           "id": "done",
@@ -166,8 +167,7 @@
             "project": "Harbour depot refit",
             "site": "Bay 4",
             "crew": "Crew A",
-            "start": "2026-11-30",
-            "end": "2026-12-04",
+            "days": "Mon 30 Nov to Fri 4 Dec",
             "status": {
               "text": "on site",
               "tone": "working"
@@ -179,33 +179,13 @@
           }
         },
         {
-          "id": "1044",
-          "cells": {
-            "job": "Install, Bay 6",
-            "project": "Harbour depot refit",
-            "site": "Bay 6",
-            "crew": "Crew A",
-            "start": "2026-12-07",
-            "end": "2026-12-10",
-            "status": {
-              "text": "planned",
-              "tone": "info"
-            },
-            "done": 0
-          },
-          "tap": {
-            "open": "/jobs/1044"
-          }
-        },
-        {
           "id": "1046",
           "cells": {
             "job": "Strip-out, Block A",
             "project": "Elm Street housing",
             "site": "Block A",
             "crew": "Crew B",
-            "start": "2026-11-30",
-            "end": "2026-12-01",
+            "days": "Mon 30 Nov to Tue 1 Dec",
             "status": {
               "text": "behind",
               "tone": "warn"
@@ -217,52 +197,13 @@
           }
         },
         {
-          "id": "1049",
-          "cells": {
-            "job": "Prep, Block B",
-            "project": "Elm Street housing",
-            "site": "Block B",
-            "crew": "Crew B",
-            "start": "2026-12-08",
-            "end": "2026-12-10",
-            "status": {
-              "text": "planned",
-              "tone": "info"
-            },
-            "done": 0
-          },
-          "tap": {
-            "open": "/jobs/1049"
-          }
-        },
-        {
-          "id": "1051",
-          "cells": {
-            "job": "Inspection, Library",
-            "project": "Civic library upgrade",
-            "site": "Main hall",
-            "crew": "Crew C",
-            "start": "2026-12-01",
-            "end": "2026-12-03",
-            "status": {
-              "text": "on site",
-              "tone": "working"
-            },
-            "done": 30
-          },
-          "tap": {
-            "open": "/jobs/1051"
-          }
-        },
-        {
           "id": "1053",
           "cells": {
             "job": "Handover",
             "project": "Riverside clinic",
             "site": "Ward wing",
             "crew": "Crew D",
-            "start": "2026-11-30",
-            "end": "2026-11-30",
+            "days": "Mon 30 Nov",
             "status": {
               "text": "done",
               "tone": "ok"
@@ -274,14 +215,49 @@
           }
         },
         {
+          "id": "1051",
+          "cells": {
+            "job": "Inspection, Library",
+            "project": "Civic library upgrade",
+            "site": "Main hall",
+            "crew": "Crew C",
+            "days": "Tue 1 Dec to Thu 3 Dec",
+            "status": {
+              "text": "on site",
+              "tone": "working"
+            },
+            "done": 30
+          },
+          "tap": {
+            "open": "/jobs/1051"
+          }
+        },
+        {
+          "id": "1044",
+          "cells": {
+            "job": "Install, Bay 6",
+            "project": "Harbour depot refit",
+            "site": "Bay 6",
+            "crew": "Crew A",
+            "days": "Mon 7 Dec to Thu 10 Dec",
+            "status": {
+              "text": "planned",
+              "tone": "info"
+            },
+            "done": 0
+          },
+          "tap": {
+            "open": "/jobs/1044"
+          }
+        },
+        {
           "id": "1055",
           "cells": {
             "job": "Gatehouse repair",
             "project": "Harbour depot refit",
             "site": "Gatehouse",
             "crew": "",
-            "start": "2026-12-07",
-            "end": "2026-12-08",
+            "days": "Mon 7 Dec to Tue 8 Dec",
             "status": {
               "text": "no crew",
               "tone": "bad"
@@ -291,12 +267,26 @@
           "tap": {
             "open": "/jobs/1055"
           }
+        },
+        {
+          "id": "1049",
+          "cells": {
+            "job": "Prep, Block B",
+            "project": "Elm Street housing",
+            "site": "Block B",
+            "crew": "Crew B",
+            "days": "Tue 8 Dec to Thu 10 Dec",
+            "status": {
+              "text": "planned",
+              "tone": "info"
+            },
+            "done": 0
+          },
+          "tap": {
+            "open": "/jobs/1049"
+          }
         }
       ],
-      "sort": {
-        "by": "start",
-        "dir": "asc"
-      },
       "filter": true,
       "select": {
         "actions": [

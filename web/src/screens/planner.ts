@@ -1,5 +1,5 @@
 import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
-import { chip, popover, type SeatDocuments } from "../documents.ts";
+import { chip, expiring, open, picker, popover, requirement, type OpenSeat, type Requirements, type SeatDocuments } from "../documents.ts";
 import type { Entry } from "../screen.ts";
 import type { Fill, Page } from "../shell.ts";
 
@@ -9,13 +9,13 @@ export type Crew = { id: string; name: string; lead: string; size: number };
 
 export type Status = "planned" | "on site" | "behind" | "done";
 
-export type Job = { id: string; title: string; project: string; site: string; crew: string | null; start: Day; end: Day; status: Status; done: number; mark?: Tone };
+export type Job = { id: string; title: string; project: string; site: string; crew: string | null; start: Day; end: Day; status: Status; done: number; mark?: Tone; documents?: Requirements };
 
 export type Stage = "plan" | "order" | "site" | "report" | "ok";
 
 export type Hours = { person: string; day: Day; hours: number };
 
-export type Seated = { zone: string; seats: SeatDocuments[] };
+export type Seated = { zone: string; seats: (SeatDocuments | OpenSeat)[] };
 
 export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[]; documents?: Seated };
 
@@ -31,6 +31,8 @@ const part = (d: Day, o: Intl.DateTimeFormatOptions) => new Date(at(d)).toLocale
 const short = (d: Day) => part(d, { day: "numeric", month: "short" });
 const weekday = (d: Day) => part(d, { weekday: "short" });
 const days = (start: Day, end: Day) => (start === end ? short(start) : `${short(start)} to ${short(end)}`);
+const dated = (d: Day) => `${weekday(d)} ${short(d)}`;
+const between = (start: Day, end: Day) => (start === end ? dated(start) : `${dated(start)} to ${dated(end)}`);
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const hours = (n: number) => `${n} h`;
 const covers = (j: Job, d: Day) => j.start <= d && d <= j.end;
@@ -133,6 +135,8 @@ const stages: { id: Stage; label: string }[] = [
   { id: "ok", label: "Approved" },
 ];
 
+const vacant = (s: SeatDocuments | OpenSeat): s is OpenSeat => "candidates" in s;
+
 const seated = (crew: string, d: Seated | undefined): Block[] =>
   d?.seats.length
     ? [
@@ -141,14 +145,15 @@ const seated = (crew: string, d: Seated | undefined): Block[] =>
           id: "seats",
           header: `${crew} · seats`,
           blocks: [
-            { type: "text", id: "seats-note", markdown: "Each seat's documents are judged on the job's days. Tap a chip to see them." },
-            { type: "list", id: "seat-rows", rows: d.seats.map(chip) },
+            { type: "text", id: "seats-note", markdown: `Each seat's documents are judged on the job's days. Tap a chip to see them${d.seats.some(vacant) ? ", or an open seat to pick someone" : ""}.` },
+            { type: "list", id: "seat-rows", rows: d.seats.map((s) => (vacant(s) ? open(s) : chip(s))) },
           ],
         },
       ]
     : [];
 
-const sheets = (o: Opened): Block[] => o.documents?.seats.map((s) => popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" })) ?? [];
+const sheets = (o: Opened, org: string | null): Block[] =>
+  o.documents?.seats.map((s) => (vacant(s) ? picker(s, { job: o.job.title, start: o.job.start, end: o.job.end, org }) : popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" }))) ?? [];
 
 const facts = (p: Plan, o: Opened, fill: Fill): Block => {
   const j = o.job;
@@ -168,7 +173,7 @@ const facts = (p: Plan, o: Opened, fill: Fill): Block => {
           fact("f1", "Project", j.project),
           fact("f2", "Site", j.site),
           fact("f3", "Crew", crew ? `${crew.name} · ${crew.size}` : "Unassigned"),
-          fact("f4", "Days", days(j.start, j.end)),
+          fact("f4", "Days", between(j.start, j.end)),
           fact("f5", "Equipment", o.equipment.join(", ") || "None"),
           fact("f6", "Reports", `${o.reports} of ${span(j.start, j.end).length}`, { tap: { open: `/jobs/${j.id}/reports` }, accessory: "chevron" }),
         ],
@@ -278,8 +283,9 @@ const month = (p: Plan, pick?: Day): Block[] => {
                 type: "row",
                 id: `m${i + 1}`,
                 title: j.title,
-                subtitle: p.crews.find((c) => c.id === j.crew)?.name ?? "Unassigned",
+                subtitle: `${p.crews.find((c) => c.id === j.crew)?.name ?? "Unassigned"}${j.documents ? expiring(j.documents) : ""}`,
                 value: count(span(j.start, j.end).length, "day"),
+                ...(j.documents ? { badge: requirement(j.documents, false) } : {}),
                 tap: { open: `/jobs/${j.id}` },
               })),
             },
@@ -297,9 +303,9 @@ const tableColumns = [
   { id: "project", label: "Project", kind: "text", phone: "meta" },
   { id: "site", label: "Site", kind: "text", phone: "hide" },
   { id: "crew", label: "Crew", kind: "text", phone: "value" },
-  { id: "start", label: "Start", kind: "date", phone: "hide" },
-  { id: "end", label: "End", kind: "date", phone: "hide" },
+  { id: "days", label: "Days", kind: "text", phone: "hide", width: 24 },
   { id: "status", label: "Status", kind: "tone", phone: "tag" },
+  { id: "documents", label: "Documents", kind: "tone", phone: "meta" },
   { id: "done", label: "Done", kind: "bar", unit: "%", digits: 0, max: 100, phone: "hide" },
 ] as const;
 
@@ -308,16 +314,16 @@ const table = (p: Plan): Block => ({
   id: "jobs",
   title: "Jobs",
   columns: [...tableColumns],
-  rows: p.jobs.map((j) => ({
+  rows: [...p.jobs].sort((a, b) => a.start.localeCompare(b.start)).map((j) => ({
     id: j.id,
     cells: {
       job: j.title,
       project: j.project,
       site: j.site,
       crew: p.crews.find((c) => c.id === j.crew)?.name ?? "",
-      start: j.start,
-      end: j.end,
+      days: between(j.start, j.end),
       status: { text: standing(j), tone: status[standing(j)] },
+      ...(j.documents ? { documents: requirement(j.documents) } : {}),
       done: j.done,
     },
     tap: { open: `/jobs/${j.id}` },
@@ -325,7 +331,6 @@ const table = (p: Plan): Block => ({
   filter: true,
   ...(p.jobs.length
     ? {
-        sort: { by: "start", dir: "asc" as const },
         select: {
           actions: [
             { action: "assign", label: "assign crew" },
@@ -346,12 +351,12 @@ export const asked = (rest: string[]): Ask => {
   return { view: "timeline" };
 };
 
-export const planner = (ask: Ask, p: Plan, fill: Fill): Page => {
+export const planner = (ask: Ask, p: Plan, fill: Fill, org: string | null = null): Page => {
   const actions = [{ action: "new-job", label: "New job" }];
   if (ask.view === "month") return { id: "planner-month", actions, blocks: [chips("month"), ...month(p, ask.day)] };
   if (ask.view === "table") return { id: "planner-table", actions, blocks: [chips("table"), table(p)] };
   if (ask.panel === "new") return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), form(p)] };
-  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open), ...sheets(p.open)] };
+  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open), ...sheets(p.open, org)] };
   return { actions, blocks: [chips("timeline"), figures(p), timeline(p)] };
 };
 
@@ -374,6 +379,6 @@ const steer = async (a: Action, ask: Ask, read: () => Promise<Plan | null>): Pro
 
 export const screen: Entry<Plan | null> = {
   none: null,
-  page: (p, at) => (p ? planner(asked(at.rest), p, at.fill) : { blocks: [] }),
+  page: (p, at) => (p ? planner(asked(at.rest), p, at.fill, at.shell.org) : { blocks: [] }),
   act: (a, at, read) => (read ? steer(a, asked(at.rest), read) : undefined),
 };

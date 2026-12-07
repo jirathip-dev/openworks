@@ -110,6 +110,7 @@ const layout = `@media (min-width:600px){
 }
 .heat .hmw>table{width:calc(100% + 2 * var(--seam))}
 .heat thead th,.heat tbody td{width:auto;max-width:none}
+.card[data-id^="pick-"] .b-card__actions>button{height:var(--hit)}
 `;
 
 export const theme = (): string => `${css(gated(pair), style)}\n${layout}`;

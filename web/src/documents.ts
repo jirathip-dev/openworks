@@ -18,6 +18,14 @@ type Checked = { job: string; start: Day; end: Day; zone: string };
 
 export type SeatDocuments = { seat: string; title: string; worker: string; name: string; chip: Chip; needed: Needed[]; other: Held[]; write: boolean };
 
+type Reason = { type: string; standing: Exclude<Standing, "valid"> | "missing"; expires?: Day };
+
+type Candidate = { worker: string; name: string; crew: string | null; chip: Chip; reasons: Reason[]; booked?: { title: string; start: Day; end: Day } };
+
+export type OpenSeat = { seat: string; title: string; needs: string[]; candidates: Candidate[] };
+
+export type Requirements = { seated: number; notValid: number; expiring: number };
+
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const parts = (d: Day) => {
@@ -42,9 +50,9 @@ const badges: Record<Standing | "missing", { text: string; tone: Tone }> = {
 };
 
 const chips: Record<Chip, { text: string; tone: Tone }> = {
-  valid: { text: "valid", tone: "ok" },
-  expiring: { text: "expires during job", tone: "warn" },
-  not_valid: { text: "not valid", tone: "bad" },
+  valid: { text: "✓ valid", tone: "ok" },
+  expiring: { text: "⚠ expires during job", tone: "warn" },
+  not_valid: { text: "✕ not valid", tone: "bad" },
 };
 
 const until: Record<Standing, (d: Day) => string> = {
@@ -146,3 +154,68 @@ export const popover = (s: SeatDocuments, c: Checked): Block => ({
   ],
   cancel: "Close",
 });
+
+const days = (start: Day, end: Day) => `${day(start)} to ${day(end)}`;
+
+const a = (title: string) => `${/^[aeiou]/i.test(title) ? "an" : "a"} ${title}`;
+
+const and = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? ""));
+
+const worst: Record<Reason["standing"], number> = { missing: 0, expired: 1, before: 2, during: 3 };
+
+const why = (r: Reason) => {
+  if (r.standing === "missing") return `✕ ${r.type} missing`;
+  if (r.standing === "expired") return `✕ ${r.type} expired ${day(r.expires ?? "")}`;
+  if (r.standing === "before") return `✕ ${r.type} expires ${day(r.expires ?? "")}, before the job`;
+  return `⚠ ${r.type} expires ${day(r.expires ?? "")}, during the job`;
+};
+
+const order: Record<Chip, number> = { valid: 0, expiring: 1, not_valid: 2 };
+
+const pick = (s: OpenSeat, c: Candidate): Block => {
+  const told = [...[...c.reasons].sort((x, y) => worst[x.standing] - worst[y.standing]).map(why), ...(c.booked ? [`**Booked** on ${c.booked.title}, ${days(c.booked.start, c.booked.end)}`] : [])];
+  return {
+    type: "card",
+    id: `pick-${c.worker}`,
+    title: c.name,
+    badge: chips[c.chip],
+    subtitle: c.crew ?? "No crew",
+    blocks: told.length ? [{ type: "text", id: `why-${c.worker}`, markdown: told.join("  \n") }] : [],
+    buttons: [button(`seat-${c.worker}`, "Seat", "seat-person", { seat: s.seat, worker: c.worker }, true)],
+  };
+};
+
+/// An open seat's row: tapping it opens the picker.
+export const open = (s: OpenSeat): Block => ({ type: "row", id: s.seat, title: "Open seat", subtitle: s.title, value: "Assign", tap: { sheet: `assign-${s.seat}` }, accessory: "chevron" });
+
+/// Who could fill an open seat: each person with the chip the seat would show, their failing documents and any booking on the job's days, valid first; seating is never blocked.
+export const picker = (s: OpenSeat, c: Omit<Checked, "zone"> & { org: string | null }): Block => {
+  const needs = s.needs.length ? `needs ${and(s.needs)}` : "needs no documents";
+  const head = { type: "modal" as const, id: `assign-${s.seat}`, title: `Seat ${a(s.title)} · ${c.job}`, message: `${a(s.title).replace(/^a/, "A")} here ${needs}. Each person is judged on the job's days, ${days(c.start, c.end)}. Anyone can be seated: the chip informs, it never blocks.` };
+  if (!s.candidates.length) {
+    const who = c.org ? `Everyone else in ${c.org}` : "Everyone else";
+    return { ...head, blocks: [{ type: "text", id: "no-one", markdown: `**No one is left to seat.** ${who} is already seated on ${c.job}. Add people in Crew and equipment.` }], ok: "Close" };
+  }
+  const rows = [...s.candidates].sort((x, y) => order[x.chip] - order[y.chip] || Number(!!x.booked) - Number(!!y.booked) || x.name.localeCompare(y.name)).map((p) => pick(s, p));
+  return {
+    ...head,
+    blocks: [
+      { type: "form", id: "find", fields: [{ type: "search", name: "who", label: "Search", placeholder: "Name or crew", filters: "candidates" }] },
+      { type: "list", id: "candidates", rows },
+    ],
+    cancel: "Close",
+  };
+};
+
+const expire = (n: number) => `${n} ${n === 1 ? "expires" : "expire"} during job`;
+
+/// A job's documents chip: not valid seats first, then those expiring during the job, else all valid; `mixed` adds the expiring count beside the not valid one.
+export const requirement = (r: Requirements, mixed = true): { text: string; tone: Tone } => {
+  if (!r.seated) return { text: "no one seated", tone: "mute" };
+  if (r.notValid) return { text: `✕ ${r.notValid} not valid${mixed && r.expiring ? `, ${expire(r.expiring)}` : ""}`, tone: "bad" };
+  if (r.expiring) return { text: `⚠ ${mixed ? expire(r.expiring) : "expires during job"}`, tone: "warn" };
+  return { text: "✓ all valid", tone: "ok" };
+};
+
+/// The line under a job that says how many seats expire during it, for a badge too short to hold the count.
+export const expiring = (r: Requirements) => (r.seated && r.expiring ? ` · ⚠ ${r.expiring} ${r.expiring === 1 ? "seat expires" : "seats expire"} during job` : "");

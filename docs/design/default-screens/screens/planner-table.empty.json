@@ -127,22 +127,23 @@
           "phone": "value"
         },
         {
-          "id": "start",
-          "label": "Start",
-          "kind": "date",
-          "phone": "hide"
-        },
-        {
-          "id": "end",
-          "label": "End",
-          "kind": "date",
-          "phone": "hide"
+          "id": "days",
+          "label": "Days",
+          "kind": "text",
+          "phone": "hide",
+          "width": 24
         },
         {
           "id": "status",
           "label": "Status",
           "kind": "tone",
           "phone": "tag"
+        },
+        {
+          "id": "documents",
+          "label": "Documents",
+          "kind": "tone",
+          "phone": "meta"
         },
         {
           "id": "done",
