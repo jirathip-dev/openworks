@@ -107,4 +107,9 @@ tables! {
     "report_weather": ["report_id", "starts", "ends", "condition"],
     "report_issues": ["report_id", "line", "body"],
     "report_photos": ["attachment_id", "report_id", "task_id"],
+    "deliveries": [
+        "delivery_id", "source", "reference", "site_id", "job_id", "driver", "day", "lines", "status", "receiver",
+        "signature", "reason", "done_at", "proof"
+    ],
+    "delivery_photos": ["attachment_id", "delivery_id"],
 }

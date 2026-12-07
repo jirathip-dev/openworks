@@ -1,5 +1,6 @@
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
 use openworks_db::approvals::{KIND, PENDING};
+use openworks_db::deliveries::DUE;
 use openworks_db::equipment::{NEEDS, TIMELINE};
 use openworks_db::jobs::BOARD;
 use openworks_db::reports::{RAISED, UNDECIDED};
@@ -10,11 +11,11 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
-    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, UNDECIDED, PENDING, KIND],
+    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, UNDECIDED, PENDING, KIND, DUE],
     get,
 );
 
@@ -57,6 +58,9 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             Ok(_) | Err(Fail::Invalid(_)) => {}
             Err(fail) => return Err(fail),
         }
+    }
+    for delivery in tx.run(DUE, &[org(who), text(&who.person.0), text(from), text(to)])? {
+        items.push(vec![text("delivery"), cell(&delivery, 0), cell(&delivery, 1)]);
     }
     Ok(tabbed(&items))
 }

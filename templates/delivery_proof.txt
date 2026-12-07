@@ -1,0 +1,14 @@
+Proof of delivery {{reference}}
+From {{source}}
+Site {{site}}, job {{job}}
+Planned for {{day}}, driver {{driver}}
+
+Lines
+{{#lines}}{{what}}: {{quantity}} {{unit}}
+{{/lines}}
+Delivered to {{receiver}} at {{time}}
+Signature: {{signature}}
+
+Photos
+{{#photos}}{{name}}, {{size}} bytes
+{{/photos}}

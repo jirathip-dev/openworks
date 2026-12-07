@@ -12,17 +12,17 @@ fn attach(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let (Some(tag), Some(name), Some(content)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(Fail::Invalid("a file needs a tag, a name and its content".to_owned()));
     };
-    store(call, tx, tag.trim(), name.trim(), content)
+    store(call, tx, tag.trim(), name.trim(), content.as_bytes())
 }
 
-pub(crate) fn store(call: &Call, tx: &mut dyn Tx, tag: &str, name: &str, content: &str) -> Result<String, Fail> {
+pub(crate) fn store(call: &Call, tx: &mut dyn Tx, tag: &str, name: &str, content: &[u8]) -> Result<String, Fail> {
     if tag.is_empty() || name.is_empty() {
         return Err(Fail::Invalid("a file needs a tag and a name".to_owned()));
     }
     let size = i64::try_from(content.len()).map_err(|_| Fail::Invalid("the file is too large".to_owned()))?;
     let org = &call.who.org.0;
     let id = (call.fresh)().0;
-    call.files.put(&format!("{org}/{id}"), content.as_bytes())?;
+    call.files.put(&format!("{org}/{id}"), content)?;
     tx.run(
         ADD,
         &[

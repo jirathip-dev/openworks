@@ -333,7 +333,13 @@ fn photo_add(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let (id, task) = (id.trim(), task.trim());
     let job_id = editable(who, tx, id)?;
     on_job(who, tx, task, &job_id)?;
-    let file = crate::files::store(call, tx, &format!("daily_reports/{id}"), name.trim(), content)?;
+    let file = crate::files::store(
+        call,
+        tx,
+        &format!("daily_reports/{id}"),
+        name.trim(),
+        content.as_bytes(),
+    )?;
     tx.run(ADD_PHOTO, &[org(who), text(&file), text(id), text(task)])?;
     changed(tx.run(EDIT, &[org(who), text(id)])?)?;
     Ok(file)
@@ -446,12 +452,12 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     render(TEMPLATE, &fields)
 }
 
-enum Field {
+pub(crate) enum Field {
     Text(String),
     List(Vec<Fields>),
 }
 
-type Fields = Vec<(&'static str, Field)>;
+pub(crate) type Fields = Vec<(&'static str, Field)>;
 
 fn items(rows: &[Row], mut item: impl FnMut(&Row) -> Vec<(&'static str, String)>) -> Vec<Fields> {
     rows.iter()
@@ -464,7 +470,7 @@ fn items(rows: &[Row], mut item: impl FnMut(&Row) -> Vec<(&'static str, String)>
         .collect()
 }
 
-fn render(template: &str, fields: &Fields) -> Result<String, Fail> {
+pub(crate) fn render(template: &str, fields: &Fields) -> Result<String, Fail> {
     let broken = |tag: &str| Fail::Store(format!("the print template has no field {tag}"));
     let mut printed = String::new();
     let mut rest = template;
@@ -494,7 +500,7 @@ fn render(template: &str, fields: &Fields) -> Result<String, Fail> {
     Ok(printed)
 }
 
-fn shown(value: Option<&Value>) -> String {
+pub(crate) fn shown(value: Option<&Value>) -> String {
     match value {
         Some(Value::Text(text)) => text.clone(),
         Some(Value::Int(int)) => int.to_string(),

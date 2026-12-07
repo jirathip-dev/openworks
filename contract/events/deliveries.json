@@ -1,0 +1,14 @@
+{
+  "deliveries.create": {
+    "about": "a delivery was planned; the body is the request's lines, the last repeating",
+    "lines": ["source", "reference", "site_id", "job_id", "driver", "day", "goods"]
+  },
+  "deliveries.delivered": {
+    "about": "a planned delivery was delivered; the body is the request's lines, the last repeating",
+    "lines": ["delivery_id", "receiver", "signature_file", "photo_file"]
+  },
+  "deliveries.not-delivered": {
+    "about": "a planned delivery was not delivered; the body is the request's lines",
+    "lines": ["delivery_id", "reason"]
+  }
+}
