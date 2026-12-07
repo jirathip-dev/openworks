@@ -1,0 +1,19 @@
+[package]
+name = "openworks-site"
+description = "openworks: writes the static hero page that GitLab Pages serves"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "site"
+path = "src/main.rs"
+
+[dependencies]
+blocks = { git = "https://github.com/jirathip-dev/blocks", rev = "b1a9c9916efc5144a791aaca50d401c077a27501" }
+serde_json = "1"

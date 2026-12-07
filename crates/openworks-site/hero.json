@@ -1,0 +1,68 @@
+{
+  "type": "screen",
+  "id": "home",
+  "title": "openworks",
+  "blocks": [
+    {
+      "type": "hero",
+      "id": "hero",
+      "title": "openworks",
+      "subtitle": "Open field and site work: sites, projects, jobs, planner, crews and daily reports, for any trade in any country."
+    },
+    {
+      "type": "list",
+      "id": "links",
+      "rows": [
+        { "type": "row", "id": "try", "title": "Try it", "subtitle": "the demo: your own sample company, filled with three months of work", "tap": { "url": "https://openworks-demo.fly.dev" } },
+        { "type": "row", "id": "preview", "title": "Preview next release", "subtitle": "what lands next, before it ships", "tap": { "url": "https://openworks-preview.fly.dev" } },
+        { "type": "row", "id": "source", "title": "Source", "subtitle": "on GitLab, Apache-2.0", "tap": { "url": "https://gitlab.com/guyjrt/openworks" } }
+      ]
+    },
+    {
+      "type": "prose",
+      "id": "what",
+      "parts": [
+        { "part": "heading", "level": 2, "spans": [{ "text": "What it is" }] },
+        { "part": "para", "spans": [{ "text": "One open core for field and site work: who works where, on what, with which crew and equipment, and what was done." }] },
+        {
+          "part": "list",
+          "ordered": false,
+          "items": [
+            [{ "text": "Plan the work. ", "bold": true }, { "text": "Projects, sites and jobs on a planner, with crews and equipment booked onto them and clashes flagged." }],
+            [{ "text": "Report from site. ", "bold": true }, { "text": "A daily report on a phone: who was there, their hours, photos, the work done and the delays." }],
+            [{ "text": "Approve what was done. ", "bold": true }, { "text": "Daily reports and job orders wait in one place for the person who signs them off." }],
+            [{ "text": "Any trade, any country. ", "bold": true }, { "text": "The core names none; a pack brings a trade's words, fields and screens." }],
+            [{ "text": "Every write is accountable. ", "bold": true }, { "text": "Each one leaves an audit row, and each company sees only its own data." }]
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "id": "screens",
+      "header": "Screens",
+      "blocks": [
+        { "type": "media", "id": "shot-projects", "src": "shots/projects.png", "alt": "Projects and sites: the demo company's five projects with their clients, open jobs and status", "width": 1440, "height": 900, "caption": "Projects and sites, in the demo's sample company" },
+        { "type": "media", "id": "shot-crew", "src": "shots/crew.png", "alt": "Crew and equipment: the demo company's two crews and six people", "width": 1440, "height": 900, "caption": "Crew and equipment, in the demo's sample company" }
+      ]
+    },
+    {
+      "type": "prose",
+      "id": "self-host",
+      "parts": [
+        { "part": "heading", "level": 2, "spans": [{ "text": "Self-host" }] },
+        { "part": "para", "spans": [{ "text": "openworks is one server over a Postgres database, signing people in with any OIDC issuer." }] },
+        {
+          "part": "list",
+          "ordered": true,
+          "items": [
+            [{ "text": "Get the server: " }, { "text": "cargo install openworks-server", "code": true }, { "text": "." }],
+            [{ "text": "Point it at your database in " }, { "text": "OPENWORKS_DATABASE_URL", "code": true }, { "text": " and at your issuer in " }, { "text": "OPENWORKS_ISSUER", "code": true }, { "text": " and " }, { "text": "OPENWORKS_CLIENT_ID", "code": true }, { "text": "." }],
+            [{ "text": "Run " }, { "text": "openworks-server migrate", "code": true }, { "text": ", then " }, { "text": "openworks-server init <org name> <owner email>", "code": true }, { "text": " once." }],
+            [{ "text": "Run " }, { "text": "openworks-server serve", "code": true }, { "text": "; the " }, { "text": "README", "link": "https://gitlab.com/guyjrt/openworks#the-standalone-server" }, { "text": " lists every setting." }]
+          ]
+        }
+      ]
+    }
+  ]
+}

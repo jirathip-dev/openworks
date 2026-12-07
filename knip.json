@@ -1,6 +1,9 @@
 {
   "ignore": ["docs/design/**"],
   "workspaces": {
+    ".": {
+      "entry": ["crates/openworks-site/shots.mjs"]
+    },
     "web": {
       "entry": ["src/index.ts"],
       "project": ["src/**/*.ts"]

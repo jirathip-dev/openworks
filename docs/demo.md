@@ -41,3 +41,25 @@ URL is the app's Fly secret `OPENWORKS_DATABASE_URL`; a URL with `sslmode=requir
 
 Each deploy replaces the app's `nightly-reset` machine with one on the new image: Fly starts it once a day, it runs
 `openworks-server demo-reset` with the app's secrets and exits. `fly machine list --app <app>` shows it.
+
+## The hero site
+
+`cargo run -p openworks-site --bin site -- public` writes the static hero page (no JS) into `public/`: a Blocks screen
+(`crates/openworks-site/hero.json`) drawn by `blocks::site::page` in openworks' colours, with the screenshots beside it.
+It refuses a page the Blocks guard flags. On `main` pipelines the `pages` job in `.gitlab-ci.yml` builds it, runs the
+Blocks guard's render probes on it at 390 and 1440, and publishes `public/` as GitLab Pages at
+<https://guyjrt.gitlab.io/openworks/>.
+
+The screenshots in `crates/openworks-site/shots/` are the demo seed's sample company drawn by the web package's own
+screens. To capture them again, seed and serve a local demo, then run the capture script with a blocks checkout at the
+`v2.2` tag (the `@jirathip-dev/blocks` version `web` pins), with its web packages installed (`npm ci` in its `web` folder):
+
+```sh
+npm ci
+openworks-server demo-seed owner@example.com
+DEMO_MODE=1 OPENWORKS_ADDRESS=127.0.0.1:8080 openworks-server serve &
+OPENWORKS_URL=http://127.0.0.1:8080 BLOCKS=<blocks checkout> node crates/openworks-site/shots.mjs
+```
+
+It signs in through "Try it", reads the sandbox's projects, clients, jobs, crews and people over the API, draws the
+Projects and Crew screens with the web package, and shoots them at 1440 with Blocks' WebKit harness.
