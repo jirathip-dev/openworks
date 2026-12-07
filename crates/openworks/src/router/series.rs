@@ -1,11 +1,8 @@
 use std::fmt;
 
-use openworks_core::{Call, Fail, Tx, Value};
+use openworks_core::{Call, Date, Fail, Tx, Value};
 use openworks_db::orgs::UTC_OFFSET;
 use openworks_db::series::NEXT;
-
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UtcOffset {
@@ -37,7 +34,7 @@ impl UtcOffset {
         self.minutes
     }
 
-    fn of_org(call: &Call, tx: &mut dyn Tx) -> Result<Self, Fail> {
+    pub(crate) fn of_org(call: &Call, tx: &mut dyn Tx) -> Result<Self, Fail> {
         let rows = tx.run(UTC_OFFSET, &[Value::Text(call.who.org.0.clone())])?;
         match rows.first().and_then(|row| row.first()) {
             None => Ok(Self { minutes: 0 }),
@@ -77,7 +74,10 @@ impl Series {
     /// Takes the next number in the write's transaction, its period read in the org's time zone: a rolled-back write burns none, a committed one is never reused.
     pub fn next(&self, call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         let offset = UtcOffset::of_org(call, tx)?;
-        let period = self.label(call.at + offset.minutes * MINUTE);
+        let day = Date::on(call.at, offset.minutes)
+            .ok_or_else(|| Fail::Invalid("the time is past the year 9999".to_owned()))?
+            .to_string();
+        let period = self.label(&day);
         let rows = tx.run(
             NEXT,
             &[
@@ -92,27 +92,11 @@ impl Series {
         Ok(self.pattern.replace("{period}", &period).replace("{n}", &n.to_string()))
     }
 
-    fn label(&self, at: i64) -> String {
-        let (year, month) = year_and_month(at);
+    fn label(&self, day: &str) -> String {
         match self.period {
             Period::Never => String::new(),
-            Period::Year => year.to_string(),
-            Period::Month => format!("{year}-{month:02}"),
+            Period::Year => day.get(..4).unwrap_or_default().to_owned(),
+            Period::Month => day.get(..7).unwrap_or_default().to_owned(),
         }
     }
-}
-
-fn year_and_month(at: i64) -> (i64, i64) {
-    let days = at.div_euclid(DAY) + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    (year_of_era + era * 400 + i64::from(month <= 2), month)
 }

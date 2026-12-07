@@ -1,4 +1,5 @@
 import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
+import { chip, popover, type SeatDocuments } from "../documents.ts";
 import type { Entry } from "../screen.ts";
 import type { Fill, Page } from "../shell.ts";
 
@@ -14,7 +15,9 @@ export type Stage = "plan" | "order" | "site" | "report" | "ok";
 
 export type Hours = { person: string; day: Day; hours: number };
 
-export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[] };
+export type Seated = { zone: string; seats: SeatDocuments[] };
+
+export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[]; documents?: Seated };
 
 export type Plan = { from: Day; to: Day; off: Day[]; crews: Crew[]; sites: string[]; jobs: Job[]; open?: Opened };
 
@@ -130,6 +133,23 @@ const stages: { id: Stage; label: string }[] = [
   { id: "ok", label: "Approved" },
 ];
 
+const seated = (crew: string, d: Seated | undefined): Block[] =>
+  d?.seats.length
+    ? [
+        {
+          type: "section",
+          id: "seats",
+          header: `${crew} · seats`,
+          blocks: [
+            { type: "text", id: "seats-note", markdown: "Each seat's documents are judged on the job's days. Tap a chip to see them." },
+            { type: "list", id: "seat-rows", rows: d.seats.map(chip) },
+          ],
+        },
+      ]
+    : [];
+
+const sheets = (o: Opened): Block[] => o.documents?.seats.map((s) => popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" })) ?? [];
+
 const facts = (p: Plan, o: Opened, fill: Fill): Block => {
   const j = o.job;
   const crew = p.crews.find((c) => c.id === j.crew);
@@ -153,6 +173,7 @@ const facts = (p: Plan, o: Opened, fill: Fill): Block => {
           fact("f6", "Reports", `${o.reports} of ${span(j.start, j.end).length}`, { tap: { open: `/jobs/${j.id}/reports` }, accessory: "chevron" }),
         ],
       },
+      ...seated(crew?.name ?? "Crew", o.documents),
       ...fill("pack-job"),
       { type: "button", id: "open-order", label: "Open job order", action: "open-order" },
       { type: "button", id: "edit-job", label: "Edit job", action: "edit-job", style: "primary" },
@@ -330,7 +351,7 @@ export const planner = (ask: Ask, p: Plan, fill: Fill): Page => {
   if (ask.view === "month") return { id: "planner-month", actions, blocks: [chips("month"), ...month(p, ask.day)] };
   if (ask.view === "table") return { id: "planner-table", actions, blocks: [chips("table"), table(p)] };
   if (ask.panel === "new") return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), form(p)] };
-  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open)] };
+  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open), ...sheets(p.open)] };
   return { actions, blocks: [chips("timeline"), figures(p), timeline(p)] };
 };
 

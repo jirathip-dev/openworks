@@ -2,18 +2,19 @@ use std::collections::BTreeSet;
 
 use crate::{Id, Role, Word};
 
-/// A named right: one of the core's three, or one a pack declares under its own key.
+/// A named right: one of the core's four, or one a pack declares under its own key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Right {
     Plan,
     Approve,
     Equipment,
+    Documents,
     Pack(&'static str),
 }
 
 impl Right {
     /// The core's rights, declared whatever packs are installed.
-    pub const CORE: [Self; 3] = [Self::Plan, Self::Approve, Self::Equipment];
+    pub const CORE: [Self; 4] = [Self::Plan, Self::Approve, Self::Equipment, Self::Documents];
 
     /// The right as it is stored and read.
     pub const fn key(self) -> &'static str {
@@ -21,13 +22,14 @@ impl Right {
             Self::Plan => "plan",
             Self::Approve => "approve",
             Self::Equipment => "equipment",
+            Self::Documents => "documents",
             Self::Pack(key) => key,
         }
     }
 
-    /// Whether a Member's hold reaches only their projects: every right but Equipment, whose bookings are the company's.
+    /// Whether a Member's hold reaches only their projects: every right but Equipment and Documents, whose bookings and papers are the company's.
     pub const fn scoped(self) -> bool {
-        !matches!(self, Self::Equipment)
+        !matches!(self, Self::Equipment | Self::Documents)
     }
 }
 

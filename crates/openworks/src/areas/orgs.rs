@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Id, Letterhead, Mount, Reach, Record, Tx, Value, Who};
+use openworks_core::{Call, Date, Declaration, Fail, Id, Letterhead, Mount, Reach, Record, Tx, Value, Who};
 use openworks_db::attachments::FIND;
 use openworks_db::orgs::{
     LETTERHEAD as LETTERHEAD_SQL, LIST as LIST_SQL, RENAME as RENAME_SQL, SET_LETTERHEAD, SET_UTC_OFFSET,
@@ -55,6 +55,13 @@ fn zone(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         &[Value::Text(call.who.org.0.clone()), Value::Int(offset.minutes())],
     )?;
     Ok(offset.to_string())
+}
+
+pub(crate) fn today(call: &Call, tx: &mut dyn Tx) -> Result<(Date, UtcOffset), Fail> {
+    let offset = UtcOffset::of_org(call, tx)?;
+    let day = Date::on(call.at, offset.minutes())
+        .ok_or_else(|| Fail::Invalid("the time is past the year 9999".to_owned()))?;
+    Ok((day, offset))
 }
 
 fn set_letterhead(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {

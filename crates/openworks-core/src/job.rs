@@ -118,6 +118,11 @@ impl Date {
         year.div_euclid(400) * 146_097 + of_era_day - 719_468
     }
 
+    /// The calendar day at `at` milliseconds since 1970 in a zone `offset` minutes east of UTC, if it falls in a year up to 9999.
+    pub fn on(at: i64, offset: i64) -> Option<Self> {
+        Self::EPOCH.plus((at + offset * 60_000).div_euclid(86_400_000))
+    }
+
     /// The day `days` after this one, before it when negative, if it falls in a year up to 9999.
     pub fn plus(self, days: i64) -> Option<Self> {
         let shifted = self.epoch_day() + days + 719_468;
