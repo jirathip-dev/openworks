@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Id, Word};
+use crate::{Id, Needs};
 
 /// A value bound to a query parameter or read from a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct Record {
 pub enum Fail {
     NotFound,
     NotMember,
-    Needs(Word),
+    Needs(Needs),
     Invalid(String),
     Undeclared(&'static str),
     Store(String),
@@ -44,7 +44,7 @@ impl fmt::Display for Fail {
         match self {
             Self::NotFound => f.write_str("not found"),
             Self::NotMember => f.write_str("not a member"),
-            Self::Needs(word) => std::write!(f, "needs {}", word.name()),
+            Self::Needs(needs) => std::write!(f, "needs {}", needs.name()),
             Self::Invalid(why) => std::write!(f, "invalid: {why}"),
             Self::Undeclared(sql) => std::write!(f, "undeclared query: {sql}"),
             Self::Store(why) => std::write!(f, "store: {why}"),

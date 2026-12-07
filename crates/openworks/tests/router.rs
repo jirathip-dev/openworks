@@ -13,14 +13,10 @@ use std::rc::Rc;
 
 use common::{Member, OWNER, T0, TestHost, call, send, staffed};
 use openworks::{Openworks, Refused, Response};
-use openworks_core::{Change, Declaration, Fail, Hook, Mount, Reach, Role, Scope, Value, Word};
+use openworks_core::{Change, Declaration, Fail, Hook, Mount, Reach, Role, Value};
 use openworks_db::{idempotency, members};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
-
-fn email(role: Role) -> String {
-    format!("{}@o.test", role.name())
-}
 
 const NOTE: &str = "insert into works.notes (org_id, body) values ($1, $2)";
 const STRAY: &str = "delete from works.notes where org_id = $1";
@@ -67,59 +63,6 @@ const OPEN_NOTE: Declaration = openworks_core::create!("open", needs: Write, que
 });
 
 const SWITCHED_OFF: Declaration = openworks_core::closed!("off", needs: Read, |_, _| Ok(String::new()));
-
-#[test]
-fn the_role_table_grants_every_word() {
-    use Scope::{All, Own};
-    let table = [
-        (Role::Owner, [Some(All), Some(All), Some(All), Some(All), Some(All)]),
-        (Role::Manager, [Some(All), Some(All), Some(All), None, None]),
-        (Role::Member, [Some(Own), Some(Own), None, None, None]),
-        (Role::Viewer, [Some(All), None, None, None, None]),
-    ];
-    assert_eq!(
-        Word::ALL,
-        [Word::Read, Word::Write, Word::Approve, Word::Members, Word::Settings]
-    );
-    assert_eq!(table.map(|(role, _)| role), Role::ALL);
-    for (role, scopes) in table {
-        for (word, scope) in Word::ALL.into_iter().zip(scopes) {
-            assert_eq!(role.grants(word), scope, "{} {}", role.name(), word.name());
-        }
-    }
-}
-
-#[test]
-fn the_role_table_holds_for_every_declared_operation() {
-    for mount in openworks::mounts() {
-        for &(declaration, _) in mount.operations() {
-            let path = mount.path(declaration);
-            let needs = format!("needs {}", declaration.needs().name());
-            for role in Role::ALL {
-                let host: TestHost = TestHost::default();
-                let openworks = staffed(&host, None);
-
-                let answered = send(&openworks, &path, &email(role), Some("k"), "");
-
-                if role.grants(declaration.needs()) == Some(Scope::All) {
-                    assert_ne!(answered.body, needs, "{path} as {}", role.name());
-                } else if role.grants(declaration.needs()).is_none() {
-                    assert_eq!(
-                        (answered.status, answered.body),
-                        (403, needs.clone()),
-                        "{path} as {}",
-                        role.name()
-                    );
-                    assert!(
-                        host.committed.borrow().statements.is_empty(),
-                        "{path} as {}",
-                        role.name()
-                    );
-                }
-            }
-        }
-    }
-}
 
 #[test]
 fn a_test_host_mounts_the_router_and_answers() {

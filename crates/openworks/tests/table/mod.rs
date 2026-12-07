@@ -1,5 +1,5 @@
 use openworks_core::{Role, Row, Value};
-use openworks_db::{AUDIT, EVENT, members};
+use openworks_db::{AUDIT, EVENT, members, rights};
 
 /// A text value.
 pub fn text(value: &str) -> Value {
@@ -23,7 +23,7 @@ pub fn change(table: &mut [Row], hit: impl Fn(&Row) -> bool, set: impl FnOnce(&m
     })
 }
 
-/// The sign-in, audit and event queries: a person named for a role holds it, anyone else is an Owner.
+/// The sign-in, audit and event queries: a person named for a role holds it, `member:plan,equipment` a Member given those rights, anyone else an Owner.
 #[derive(Clone, Default)]
 pub struct Trail {
     pub events: Vec<(Value, Value)>,
@@ -35,12 +35,12 @@ impl Trail {
     pub fn run(&mut self, sql: &str, p: &[Value]) -> Option<Vec<Row>> {
         Some(match sql {
             members::FIND => {
-                let role = match &p[1] {
-                    Value::Text(person) => Role::named(person),
-                    _ => None,
-                };
+                let role = Role::named(person(p).split(':').next().unwrap_or_default());
                 vec![vec![text(role.unwrap_or(Role::Owner).name())]]
             }
+            rights::GIVEN => person(p).split_once(':').map_or_else(Vec::new, |(_, given)| {
+                given.split(',').map(|key| vec![text(key)]).collect()
+            }),
             AUDIT => {
                 self.audits += 1;
                 Vec::new()
@@ -51,5 +51,12 @@ impl Trail {
             }
             _ => return None,
         })
+    }
+}
+
+fn person(p: &[Value]) -> &str {
+    match p.get(1) {
+        Some(Value::Text(person)) => person,
+        _ => "",
     }
 }

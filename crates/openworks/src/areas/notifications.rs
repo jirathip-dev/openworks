@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use openworks_core::{Call, Declaration, Fail, Mount, NotificationKind, Reach, Role, Row, Scope, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, NotificationKind, Reach, Right, Role, Row, Tx, Value, Who};
 use openworks_db::approvals::{KIND, PENDING};
 use openworks_db::notifications::{
-    ADD, CLASHING, DOUBLE_BOOKED, LIST as LIST_SQL, LIVE, MENTIONED, PEOPLE, PROJECT_MEMBERS, READ as READ_SQL,
+    ADD, CLASHING, DOUBLE_BOOKED, LIST as LIST_SQL, LIVE, MENTIONED, PEOPLE, READ as READ_SQL,
     READ_ALL as READ_ALL_SQL, RESOLVE, SEATED,
 };
 use openworks_db::reports::UNDECIDED;
@@ -26,7 +26,6 @@ pub(crate) const SYNC: &[&str] = &[
     ADD,
     RESOLVE,
     PEOPLE,
-    PROJECT_MEMBERS,
     SEATED,
     CLASHING,
     DOUBLE_BOOKED,
@@ -144,10 +143,10 @@ fn due(call: &Call, tx: &mut dyn Tx) -> Result<Dues, Fail> {
 
 fn waiting(call: &Call, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Dues) -> Result<(), Fail> {
     let who = call.who;
-    for approval in tx.run(PENDING, &[org(who)])? {
+    for approval in tx.run(PENDING, &[org(who), Value::Null])? {
         let [id, kind, subject] = cells(&approval);
         let needs = match crate::approvals::needs(call, tx, &kind) {
-            Ok(word) => word,
+            Ok(right) => right,
             Err(Fail::Invalid(_)) => continue,
             Err(fail) => return Err(fail),
         };
@@ -164,7 +163,7 @@ fn waiting(call: &Call, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Du
         if status != "submitted" {
             continue;
         }
-        for person in holding(people, Word::Approve) {
+        for person in holding(people, Right::Approve) {
             let what = format!("daily report of {day}");
             due.insert(
                 (person, format!("report:{id}")),
@@ -176,43 +175,31 @@ fn waiting(call: &Call, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Du
 }
 
 fn clashes(who: &Who, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Dues) -> Result<(), Fail> {
-    let members: BTreeSet<(String, String)> = tx
-        .run(PROJECT_MEMBERS, &[org(who)])?
-        .iter()
-        .map(|row| (plain(row.first()), plain(row.get(1))))
-        .collect();
     let mut clashing = Vec::new();
     for clash in tx.run(CLASHING, &[org(who)])? {
-        let [job, project] = cells(&clash);
-        clashing.push((format!("clash:{job}"), job, project, WORKER_CLASH));
+        let [job, _] = cells(&clash);
+        clashing.push((format!("clash:{job}"), job, Right::Plan, WORKER_CLASH));
     }
     for clash in tx.run(DOUBLE_BOOKED, &[org(who)])? {
-        let [booking, job, project] = cells(&clash);
-        clashing.push((format!("equipment:{booking}"), job, project, EQUIPMENT_CLASH));
+        let [booking, job, _] = cells(&clash);
+        clashing.push((format!("equipment:{booking}"), job, Right::Equipment, EQUIPMENT_CLASH));
     }
-    for (cause, job, project, what) in clashing {
-        for (person, role) in people {
-            let plans = match role.grants(Word::Write) {
-                Some(Scope::All) => true,
-                Some(Scope::Own) => members.contains(&(person.clone(), project.clone())),
-                None => false,
-            };
-            if plans {
-                let link = format!("/jobs/{job}");
-                due.insert(
-                    (person.clone(), cause.clone()),
-                    item(NotificationKind::Clash, what.to_owned(), &link),
-                );
-            }
+    for (cause, job, right, what) in clashing {
+        for person in holding(people, right) {
+            let link = format!("/jobs/{job}");
+            due.insert(
+                (person, cause.clone()),
+                item(NotificationKind::Clash, what.to_owned(), &link),
+            );
         }
     }
     Ok(())
 }
 
-fn holding(people: &[(String, Role)], word: Word) -> impl Iterator<Item = String> + '_ {
+fn holding(people: &[(String, Role)], right: Right) -> impl Iterator<Item = String> + '_ {
     people
         .iter()
-        .filter(move |(_, role)| role.grants(word).is_some())
+        .filter(move |(_, role)| role.holds(right))
         .map(|(person, _)| person.clone())
 }
 

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Date, Window};
+use crate::{Date, Needs, Right, Window, Word};
 
 /// Where a daily report is in its life; the report rules read only this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,6 +109,14 @@ impl ReportStep {
             Self::Reopen => "reopened",
             Self::Void => "voided",
             Self::Restore => "restored",
+        }
+    }
+
+    /// What taking the step needs: a writer edits and submits, a holder of Approve decides.
+    pub const fn needs(self) -> Needs {
+        match self {
+            Self::Edit | Self::Submit => Needs::Word(Word::Write),
+            Self::Approve | Self::Reopen | Self::Void | Self::Restore => Needs::Right(Right::Approve),
         }
     }
 }

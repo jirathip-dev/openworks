@@ -1,6 +1,6 @@
 use openworks_core::{
-    Call, Date, Declaration, Fail, JobStatus, JobStep, Mount, Reach, Record, Row, StageKind, Tx, Value, Who, Window,
-    Word, WorkDays,
+    Call, Date, Declaration, Fail, JobStatus, JobStep, Mount, Needs, Reach, Record, Right, Row, StageKind, Tx, Value,
+    Who, Window, Word, WorkDays,
 };
 use openworks_db::jobs::{
     BUMP, DELETE as DELETE_SQL, GET as GET_SQL, LIST as LIST_SQL, MOVE, PLAN, REPORTED, RESTORE as RESTORE_SQL,
@@ -30,7 +30,7 @@ pub const GET: Declaration = openworks_core::list!("get", needs: Read, record: "
 /// Saves a job from a tab-separated `id` and version-read line, then `at_site` (yes, or no for workshop work), `base_date`, `work_days` (ISO weekdays such as 1,2,3,4,5), `actual_start` and `remark` lines.
 pub const SAVE: Declaration = openworks_core::write!(
     "save",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, SAVE_SQL, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     save,
 );
@@ -38,7 +38,7 @@ pub const SAVE: Declaration = openworks_core::write!(
 /// Sets the planned window of a proposed or open job from a tab-separated `id` and version-read line, then `starts_on` and `ends_on` lines.
 pub const RESCHEDULE: Declaration = openworks_core::write!(
     "reschedule",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, PLAN, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     reschedule,
 );
@@ -46,7 +46,7 @@ pub const RESCHEDULE: Declaration = openworks_core::write!(
 /// Opens the proposed job with the body's id straight from the planner and answers its number.
 pub const OPEN: Declaration = openworks_core::write!(
     "open",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, series::NEXT, orgs::UTC_OFFSET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     open_planned,
 );
@@ -54,7 +54,7 @@ pub const OPEN: Declaration = openworks_core::write!(
 /// Finishes an open job from `id` and `actual_end` lines.
 pub const FINISH: Declaration = openworks_core::write!(
     "finish",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     finish,
 );
@@ -62,7 +62,7 @@ pub const FINISH: Declaration = openworks_core::write!(
 /// Reopens the finished job with the body's id; a done project goes back to its company's first won stage.
 pub const REOPEN: Declaration = openworks_core::write!(
     "reopen",
-    needs: Write,
+    right: Right::Plan,
     queries: [
         GET_SQL, MOVE, projects::GET, projects::MOVE, stages::GET, stages::LIST, BUMP, SNAPSHOT, versions::LATEST,
         versions::KEEP,
@@ -73,7 +73,7 @@ pub const REOPEN: Declaration = openworks_core::write!(
 /// Cancels the open job with the body's id.
 pub const CANCEL: Declaration = openworks_core::write!(
     "cancel",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     cancel,
 )
@@ -133,7 +133,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [line, at_site, base_date, work_days, actual_start, remark] = lines(call.body)?;
     let (id, read) = read(line)?;
     KEPT.keep(call, tx, id, Basis::Edit(read), &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         let at_site = match at_site {
             "yes" | "" => 1,
             "no" => 0,
@@ -184,7 +184,7 @@ fn reschedule(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [line, starts_on, ends_on] = lines(call.body)?;
     let (id, read) = read(line)?;
     KEPT.keep(call, tx, id, Basis::Edit(read), &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         let window = window(date(starts_on)?, date(ends_on)?)?;
         planned(
             call,
@@ -209,7 +209,7 @@ pub(crate) fn planned(call: &Call, tx: &mut dyn Tx, row: &Row, window: [Value; 2
 fn open_planned(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
     stepped(call, tx, id, &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         open(call, tx, &row)
     })
 }
@@ -231,7 +231,7 @@ fn stepped(
 fn finish(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [id, actual_end] = lines(call.body)?;
     stepped(call, tx, id, &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         let to = step(&row, JobStep::Finish)?;
         let Some(Value::Text(started)) = row.get(ACTUAL_START) else {
             return Err(Fail::Invalid(
@@ -246,7 +246,7 @@ fn finish(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn reopen(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
     stepped(call, tx, id, &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         let to = step(&row, JobStep::Reopen)?;
         let id = mark(call, tx, &row, to, Value::Null, Value::Null)?;
         reopened(call.who, tx, &plain(row.get(PROJECT)))?;
@@ -265,7 +265,7 @@ fn uncancel(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn moved(call: &Call, tx: &mut dyn Tx, by: JobStep) -> Result<String, Fail> {
     let id = call.body.trim();
     stepped(call, tx, id, &mut |tx| {
-        let row = job(call.who, tx, id, Word::Write)?;
+        let row = job(call.who, tx, id, Right::Plan)?;
         let to = step(&row, by)?;
         mark(call, tx, &row, to, Value::Null, Value::Null)
     })
@@ -354,8 +354,8 @@ fn status(row: &Row) -> Result<JobStatus, Fail> {
     JobStatus::named(&plain(row.get(STATUS))).ok_or_else(|| Fail::Store("a job row holds no status".to_owned()))
 }
 
-pub(crate) fn job(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
-    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, word)])?)
+pub(crate) fn job(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<Row, Fail> {
+    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, needs)?])?)
 }
 
 pub(crate) fn of_job(

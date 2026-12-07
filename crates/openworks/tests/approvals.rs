@@ -10,7 +10,7 @@ mod common;
 
 use common::{OWNER, TestHost, call, send, staffed, staffed_with};
 use openworks::{Openworks, Response};
-use openworks_core::{Approval, Fail, Pack, Row, Tx, Value, Word};
+use openworks_core::{Approval, Fail, Pack, Right, Row, Tx, Value};
 use openworks_db::{approvals, attachments};
 
 #[derive(Clone, Default)]
@@ -84,8 +84,9 @@ impl Ledger {
                 {
                     return Some(Vec::new());
                 }
-                let mut row = [&params[..4], &[text("pending")], &params[4..]].concat();
+                let mut row = [&params[..4], &[text("pending")], &params[4..7]].concat();
                 row.resize(15, Value::Null);
+                row.push(p(7));
                 self.approvals.push(row);
                 vec![vec![p(1)]]
             }
@@ -93,7 +94,7 @@ impl Ledger {
                 .approvals
                 .iter()
                 .filter(|row| live(row))
-                .map(|row| vec![row[2].clone()])
+                .map(|row| vec![row[2].clone(), row.get(15).cloned().unwrap_or(Value::Null)])
                 .collect(),
             approvals::PROPOSE | approvals::DECIDE => {
                 for row in self.approvals.iter_mut().filter(|row| live(row)) {
@@ -242,17 +243,18 @@ fn an_assistant_proposes_a_decision_and_never_makes_one() {
 }
 
 #[test]
-fn a_pack_kind_shares_the_engine_and_asks_for_its_own_word() {
+fn a_pack_kind_shares_the_engine_and_asks_for_its_own_right() {
     let host = TestHost::<Ledger>::default();
     let kind = Approval {
         key: "pack.check",
-        needs: Word::Settings,
+        needs: Right::Pack("pack.check"),
         signature: false,
     };
     let openworks = staffed_with(
         &host,
         None,
         Pack {
+            rights: vec![kind.needs],
             approvals: vec![kind],
             ..Pack::default()
         },
@@ -260,7 +262,7 @@ fn a_pack_kind_shares_the_engine_and_asks_for_its_own_word() {
     seed(&host);
 
     let id = ask(&openworks, "r", "pack.check thing-7").body;
-    assert_eq!(decide(&openworks, MANAGER, &format!("{id} yes")), "needs settings");
+    assert_eq!(decide(&openworks, MANAGER, &format!("{id} yes")), "needs pack.check");
     assert_eq!(
         decide(&openworks, OWNER, &format!("{id} yes")),
         format!("{id} approved")

@@ -1,4 +1,4 @@
-use openworks_core::{Approval, Extension, Fail, Hook, Id, Mount, Pack, Print, Reach, Tx, Type, Value, Who, Word};
+use openworks_core::{Approval, Extension, Fail, Hook, Id, Mount, Pack, Print, Reach, Right, Tx, Type, Value, Who};
 
 /// Counts the changes in each org's event log.
 pub const CHANGES: &str = "select org_id, count(*) from works.events where org_id = $1 group by org_id";
@@ -15,17 +15,21 @@ pub(crate) const EXTENSION: Extension = Extension {
 pub const WHOAMI: openworks_core::Declaration =
     openworks_core::closed!("whoami", needs: Read, |who, _| Ok(who.person.0.clone()));
 
+/// Who may hand a finished job over.
+pub const HANDOVER: Right = Right::Pack("example.handover");
+
 /// Refuses a change whose body is longer than this many bytes.
 pub const LONGEST: usize = 4096;
 
-/// The example pack: one extension, hook, approval kind, route and print.
+/// The example pack: one right, extension, hook, approval kind, route and print.
 pub fn pack() -> Pack {
     Pack {
+        rights: vec![HANDOVER],
         extensions: vec![&EXTENSION],
         hooks: vec![Box::new(Bounded)],
         approvals: vec![Approval {
             key: "example.handover",
-            needs: Word::Approve,
+            needs: HANDOVER,
             signature: true,
         }],
         mounts: vec![Mount::new("/example", "example").operation(&WHOAMI, Reach::Org)],

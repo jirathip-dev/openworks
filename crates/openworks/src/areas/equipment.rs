@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Window, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Record, Right, Row, Tx, Value, Who, Window, Word};
 use openworks_db::equipment::{
     ADD, BOOK, BOOKING, CANCEL as CANCEL_SQL, CLASHES, FILL, GET_NEED, LIST as LIST_SQL, LOCK, MOVE as MOVE_SQL,
     NEED as NEED_SQL, NEEDS as NEEDS_SQL, RELEASE, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SAVE as SAVE_SQL,
@@ -15,7 +15,8 @@ pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "equipment", queries: [LIST_SQL], list);
 
 /// Saves a bookable thing from `id` (empty adds one), `tag`, `name`, `kind`, `place`, `holder_job_id` and `status` (`in_service`, the default, or `out_of_service`) lines; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [JOB, ADD, SAVE_SQL], save);
+pub const SAVE: Declaration =
+    openworks_core::create!("save", right: Right::Equipment, queries: [JOB, ADD, SAVE_SQL], save);
 
 /// Retires the thing with the body's id: no list shows it unless asked for the retired ones.
 pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings, queries: [RETIRE_SQL], retire);
@@ -25,25 +26,26 @@ pub const RESTORE: Declaration = openworks_core::write!("restore", needs: Settin
 
 /// Books a thing from `equipment_id`, `job_id`, `task_id` (empty books the whole job), `starts_on` and `ends_on` lines, even over another live booking of it, which the timeline marks as a clash; answers the booking's id.
 pub const BOOK_THING: Declaration =
-    openworks_core::create!("book", needs: Write, queries: [JOB, TASK, LOCK, BOOK], book);
+    openworks_core::create!("book", right: Right::Equipment, queries: [JOB, TASK, LOCK, BOOK], book);
 
 /// Fills the open need on the body's `need_id` line with the thing of its kind on the `equipment_id` line, booked for the need's job, task and days; answers the booking's id.
 pub const FILL_NEED: Declaration =
-    openworks_core::create!("fill", needs: Write, queries: [GET_NEED, JOB, TASK, LOCK, BOOK, FILL], fill);
+    openworks_core::create!("fill", right: Right::Equipment, queries: [GET_NEED, JOB, TASK, LOCK, BOOK, FILL], fill);
 
 /// Cancels the live booking with the body's id; a need it filled is open again.
 pub const CANCEL: Declaration =
-    openworks_core::write!("cancel", needs: Write, queries: [BOOKING, JOB, CANCEL_SQL, RELEASE], cancel);
+    openworks_core::write!("cancel", right: Right::Equipment, queries: [BOOKING, JOB, CANCEL_SQL, RELEASE], cancel);
 
 /// Swaps the live booking on the body's `booking_id` line onto the in-service thing of the same kind on its `equipment_id` line, refused unless no live booking of that thing meets the booking's days.
 pub const SWAP: Declaration =
-    openworks_core::write!("swap", needs: Write, queries: [BOOKING, JOB, LOCK, CLASHES, SWAP_SQL], swap);
+    openworks_core::write!("swap", right: Right::Equipment, queries: [BOOKING, JOB, LOCK, CLASHES, SWAP_SQL], swap);
 
 /// Moves the live booking on the body's `booking_id` line to the days on its `starts_on` and `ends_on` lines; the timeline marks it again by its new days.
-pub const MOVE: Declaration = openworks_core::write!("move", needs: Write, queries: [BOOKING, JOB, MOVE_SQL], move_to);
+pub const MOVE: Declaration =
+    openworks_core::write!("move", right: Right::Equipment, queries: [BOOKING, JOB, MOVE_SQL], move_to);
 
 /// Adds a need of a kind of thing from `job_id`, `task_id` (empty for the whole job), `kind`, `starts_on` and `ends_on` lines; answers its id.
-pub const NEED: Declaration = openworks_core::create!("need", needs: Write, queries: [JOB, TASK, NEED_SQL], need);
+pub const NEED: Declaration = openworks_core::create!("need", right: Right::Plan, queries: [JOB, TASK, NEED_SQL], need);
 
 /// Lists the needs no booking fills yet, by first day, as records of kind `equipment_needs`.
 pub const NEEDS: Declaration =
@@ -81,21 +83,34 @@ fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 }
 
 fn needs(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
-    records(tx.run(NEEDS_SQL, &[org(who), reaching(who, Word::Read)])?, &NEEDED)
+    records(tx.run(NEEDS_SQL, &[org(who), reaching(who, seen(who))?])?, &NEEDED)
 }
 
 fn timeline(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let [from, to] = lines(body)?;
-    records(bookings(who, tx, from, to, Word::Read)?, &BOOKED)
+    records(bookings(who, tx, from, to, seen(who))?, &BOOKED)
 }
 
-pub(crate) fn bookings(who: &Who, tx: &mut dyn Tx, from: &str, to: &str, word: Word) -> Result<Vec<Row>, Fail> {
+fn seen(who: &Who) -> Needs {
+    match who.holds(Right::Equipment) {
+        Some(_) => Needs::Right(Right::Equipment),
+        None => Needs::Word(Word::Read),
+    }
+}
+
+pub(crate) fn bookings(
+    who: &Who,
+    tx: &mut dyn Tx,
+    from: &str,
+    to: &str,
+    needs: impl Into<Needs>,
+) -> Result<Vec<Row>, Fail> {
     let days = window(date(from)?, date(to)?)?;
     let params = [
         org(who),
         text(&days.starts_on().to_string()),
         text(&days.ends_on().to_string()),
-        reaching(who, word),
+        reaching(who, needs)?,
     ];
     tx.run(TIMELINE_SQL, &params)
 }
@@ -107,7 +122,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         return Err(Fail::Invalid("a tag is needed".to_owned()));
     }
     if !holder.is_empty() {
-        job(who, tx, holder, Word::Write)?;
+        job(who, tx, holder, Right::Equipment)?;
     }
     let status = match status {
         "" | "in_service" => "in_service",
@@ -137,7 +152,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn book(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [equipment, job_id, task, starts_on, ends_on] = lines(call.body)?;
     let days = window(date(starts_on)?, date(ends_on)?)?;
-    let at = For::new(call.who, tx, job_id, task)?;
+    let at = For::new(call.who, tx, job_id, task, Right::Equipment)?;
     booked(call, tx, equipment, &at, days, None)
 }
 
@@ -147,7 +162,7 @@ fn fill(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if need.get(6) != Some(&Value::Null) {
         return Err(Fail::Invalid(format!("need {need_id} is booked")));
     }
-    let at = For::new(call.who, tx, &plain(need.get(1)), &plain(need.get(2)))?;
+    let at = For::new(call.who, tx, &plain(need.get(1)), &plain(need.get(2)), Right::Equipment)?;
     let days = window(date(&plain(need.get(4)))?, date(&plain(need.get(5)))?)?;
     let booking = booked(call, tx, equipment, &at, days, need.get(KIND))?;
     changed(tx.run(FILL, &[org(call.who), text(need_id), text(&booking)])?)?;
@@ -195,7 +210,7 @@ fn move_to(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 fn live(call: &Call, tx: &mut dyn Tx, id: &str) -> Result<Row, Fail> {
     let booking = first(tx.run(BOOKING, &[org(call.who), text(id)])?)?;
-    job(call.who, tx, &plain(booking.get(2)), Word::Write)?;
+    job(call.who, tx, &plain(booking.get(2)), Right::Equipment)?;
     if booking.get(6) != Some(&text("booked")) {
         return Err(Fail::Invalid(format!("booking {id} is cancelled")));
     }
@@ -208,7 +223,7 @@ fn cell(row: &Row, at: usize) -> Value {
 
 fn need(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [job_id, task, kind, starts_on, ends_on] = lines(call.body)?;
-    let at = For::new(call.who, tx, job_id, task)?;
+    let at = For::new(call.who, tx, job_id, task, Right::Plan)?;
     if kind.is_empty() {
         return Err(Fail::Invalid("a need names a kind".to_owned()));
     }
@@ -233,10 +248,10 @@ struct For {
 }
 
 impl For {
-    fn new(who: &Who, tx: &mut dyn Tx, job_id: &str, task: &str) -> Result<Self, Fail> {
-        job(who, tx, job_id, Word::Write)?;
+    fn new(who: &Who, tx: &mut dyn Tx, job_id: &str, task: &str, needs: Right) -> Result<Self, Fail> {
+        job(who, tx, job_id, needs)?;
         if !task.is_empty() {
-            let row = first(tx.run(TASK, &[org(who), text(task), reaching(who, Word::Write)])?)?;
+            let row = first(tx.run(TASK, &[org(who), text(task), reaching(who, needs)?])?)?;
             if plain(row.get(1)) != job_id {
                 return Err(Fail::Invalid(format!("task {task} is not on job {job_id}")));
             }

@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Record, Right, Row, Tx, Value, Who, Word};
 use openworks_db::approvals::{KIND, PENDING};
 use openworks_db::deliveries::DUE;
 use openworks_db::equipment::{NEEDS, TIMELINE};
@@ -24,7 +24,7 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let jobs = crate::board::board(who, tx, call.body)?;
     let [from, to] = lines(call.body)?;
     let mut items: Vec<Row> = Vec::new();
-    if may(who, Word::Write) {
+    if may(who, Right::Plan) {
         for job in &jobs {
             let starts = plain(field(job, "planned_start"));
             if starts.as_str() < from {
@@ -45,25 +45,27 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
                 items.push(vec![text("clash"), text(&job), text(&day)]);
             }
         }
-        for booking in crate::equipment::bookings(who, tx, from, to, Word::Write)? {
+    }
+    if may(who, Right::Equipment) {
+        for booking in crate::equipment::bookings(who, tx, from, to, Right::Equipment)? {
             if cell(&booking, 6) == Value::Int(1) {
                 items.push(vec![text("equipment_clash"), cell(&booking, 0), cell(&booking, 4)]);
             }
         }
     }
-    for report in tx.run(UNDECIDED, &[org(who), text(to), reaching(who, Word::Write)])? {
-        let (kind, word) = match plain(report.get(3)).as_str() {
-            "draft" => ("draft", Word::Write),
-            _ => ("submitted", Word::Approve),
+    for report in tx.run(UNDECIDED, &[org(who), text(to), reaching(who, Word::Read)?])? {
+        let (kind, needs) = match plain(report.get(3)).as_str() {
+            "draft" => ("draft", Needs::Word(Word::Write)),
+            _ => ("submitted", Needs::Right(Right::Approve)),
         };
-        if may(who, word) {
+        if may(who, needs) {
             items.push(vec![text(kind), cell(&report, 0), cell(&report, 2)]);
         }
     }
-    for approval in tx.run(PENDING, &[org(who)])? {
+    for approval in tx.run(PENDING, &[org(who), reaching(who, Word::Read)?])? {
         let kind = plain(approval.get(1));
         match crate::approvals::needs(call, tx, &kind) {
-            Ok(word) if may(who, word) => items.push(vec![text("approval"), cell(&approval, 0), text(&kind)]),
+            Ok(right) if may(who, right) => items.push(vec![text("approval"), cell(&approval, 0), text(&kind)]),
             Ok(_) | Err(Fail::Invalid(_)) => {}
             Err(fail) => return Err(fail),
         }
@@ -74,8 +76,8 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     Ok(tabbed(&items))
 }
 
-fn may(who: &Who, word: Word) -> bool {
-    who.role.grants(word).is_some()
+fn may(who: &Who, needs: impl Into<Needs>) -> bool {
+    who.holds(needs).is_some()
 }
 
 fn field<'a>(record: &'a Record, name: &str) -> Option<&'a Value> {

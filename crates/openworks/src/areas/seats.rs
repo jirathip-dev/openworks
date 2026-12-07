@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Right, Tx, Value, Who, Word};
 use openworks_db::jobs::GET as JOB;
 use openworks_db::seats::{
     ADD, ADD_DAY, BOOKED as BOOKED_SQL, CLEAR, DAYS, GET, HELD, LIST as LIST_SQL, SAVE as SAVE_SQL,
@@ -17,12 +17,11 @@ pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "seats", queries: [JOB, LIST_SQL], list);
 
 /// Saves a seat from `id` (empty adds one), `job_id`, `title`, `worker_id` (empty for none) and `number` (empty for none) lines; answers its id.
-pub const SAVE: Declaration =
-    openworks_core::create!("save", needs: Write, queries: [JOB, LIST_SQL, WORKER, DAYS, HELD, ADD, SAVE_SQL], save);
+pub const SAVE: Declaration = openworks_core::create!("save", right: Right::Plan, queries: [JOB, LIST_SQL, WORKER, DAYS, HELD, ADD, SAVE_SQL], save);
 
 /// Sets the days the seat works from a body of its `id` line, then one YYYY-MM-DD day a line; answers its id.
 pub const SET_DAYS: Declaration =
-    openworks_core::write!("set-days", needs: Write, queries: [GET, JOB, HELD, CLEAR, ADD_DAY], set_days);
+    openworks_core::write!("set-days", right: Right::Plan, queries: [GET, JOB, HELD, CLEAR, ADD_DAY], set_days);
 
 /// Lists who works where from the body's `from` day to its `to` day across jobs not cancelled, by day, as records of kind `seat_days`.
 pub const BOOKED: Declaration =
@@ -37,7 +36,7 @@ fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
 fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let [id, job_id, title, worker, number] = lines(call.body)?;
-    job(who, tx, job_id, Word::Write)?;
+    job(who, tx, job_id, Right::Plan)?;
     if title.is_empty() {
         return Err(Fail::Invalid("a seat needs a title".to_owned()));
     }
@@ -82,7 +81,7 @@ fn set_days(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = body.next().unwrap_or("").trim();
     let seat = first(tx.run(GET, &[org(who), text(id)])?)?;
     let job_id = plain(seat.get(1));
-    job(who, tx, &job_id, Word::Write)?;
+    job(who, tx, &job_id, Right::Plan)?;
     let mut days = BTreeSet::new();
     for day in body.map(str::trim).filter(|day| !day.is_empty()) {
         days.insert(date(day)?.to_string());
@@ -127,7 +126,7 @@ fn booked(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
         org(who),
         text(&days.starts_on().to_string()),
         text(&days.ends_on().to_string()),
-        reaching(who, Word::Read),
+        reaching(who, Word::Read)?,
     ];
     records(tx.run(BOOKED_SQL, &params)?, &["job_id", "worker_id", "day"])
 }

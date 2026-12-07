@@ -10,7 +10,7 @@ mod memory;
 
 use memory::{ok, send};
 use openworks::{Offer, Openworks, Tool};
-use openworks_core::{Fail, Role, Row, Tx, Value, Word};
+use openworks_core::{Fail, Needs, Right, Role, Row, Tx, Value};
 use openworks_db::{AUDIT, EVENT, clients, members};
 
 #[derive(Clone, Default)]
@@ -83,7 +83,7 @@ fn answered(id: u32, error: bool, body: &str) -> String {
     )
 }
 
-const ASK: &str = r#"{"jsonrpc":"2.0","id":"confirm-1","method":"elicitation/create","params":{"message":"Confirm /clients/save (write) with:\u000a\u000aAcme\u000a","requestedSchema":{"type":"object","properties":{}}}}"#;
+const ASK: &str = r#"{"jsonrpc":"2.0","id":"confirm-1","method":"elicitation/create","params":{"message":"Confirm /clients/save (plan) with:\u000a\u000aAcme\u000a","requestedSchema":{"type":"object","properties":{}}}}"#;
 
 fn reply(action: &str) -> String {
     format!(r#"{{"jsonrpc":"2.0","id":"confirm-1","result":{{"action":"{action}"}}}}"#)
@@ -100,7 +100,7 @@ fn a_read_is_a_tool_a_write_a_proposal_and_a_delete_members_or_settings_never_on
         Some(&Tool {
             name: "job-orders_save".to_owned(),
             path: "/job-orders/save".to_owned(),
-            needs: Word::Write,
+            needs: Needs::Right(Right::Plan),
             offer: Offer::Proposal,
         })
     );
@@ -132,7 +132,7 @@ fn a_read_is_a_tool_a_write_a_proposal_and_a_delete_members_or_settings_never_on
 }
 
 #[test]
-fn the_server_lists_the_tools_with_the_word_each_needs() {
+fn the_server_lists_the_tools_with_what_each_needs() {
     let host = TestHost::default();
 
     let lines = served(
@@ -158,7 +158,7 @@ fn the_server_lists_the_tools_with_the_word_each_needs() {
     );
     assert!(lines[1].contains(r#"{"name":"clients_list","description":"Reads /clients/list; needs read","inputSchema":{"type":"object","properties":{"body":{"type":"string"}}},"annotations":{"readOnlyHint":true}}"#));
     assert!(lines[1].contains(
-        r#""name":"clients_save","description":"Proposes, for the person to confirm, /clients/save; needs write""#
+        r#""name":"clients_save","description":"Proposes, for the person to confirm, /clients/save; needs plan""#
     ));
     assert!(!lines[1].contains("projects_archive"));
 }
@@ -244,7 +244,7 @@ fn a_client_that_cannot_ask_the_person_writes_nothing() {
 }
 
 #[test]
-fn a_confirmed_write_still_needs_the_word() {
+fn a_confirmed_write_still_needs_the_right() {
     let host = TestHost::default();
 
     let lines = served(
@@ -253,7 +253,7 @@ fn a_confirmed_write_still_needs_the_word() {
         &[INITIALIZE, &call(1, "clients_save", "\\nAcme\\n"), &reply("accept")],
     );
 
-    assert_eq!(lines[2], answered(1, true, "needs write"));
+    assert_eq!(lines[2], answered(1, true, "needs plan"));
     assert_eq!(host.store().clients, Vec::<(String, String)>::new());
 }
 

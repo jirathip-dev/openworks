@@ -145,7 +145,7 @@ pub const SUBMIT: Declaration = openworks_core::write!(
 /// Approves the submitted report with the body's id, so it no longer changes; answers its id.
 pub const APPROVE: Declaration = openworks_core::write!(
     "approve",
-    needs: Approve,
+    right: openworks_core::Right::Approve,
     queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     approve,
 );
@@ -153,7 +153,7 @@ pub const APPROVE: Declaration = openworks_core::write!(
 /// Reopens the approved report with the body's id, back to submitted; answers its id.
 pub const REOPEN: Declaration = openworks_core::write!(
     "reopen",
-    needs: Approve,
+    right: openworks_core::Right::Approve,
     queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     reopen,
 );
@@ -161,7 +161,7 @@ pub const REOPEN: Declaration = openworks_core::write!(
 /// Voids the submitted report with its `id` line, for the reason on the next, leaving its hours out of the job's sums; answers its id.
 pub const VOID: Declaration = openworks_core::write!(
     "void",
-    needs: Approve,
+    right: openworks_core::Right::Approve,
     queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     void,
 )
@@ -170,7 +170,7 @@ pub const VOID: Declaration = openworks_core::write!(
 /// Restores the voided report with the body's id, back to submitted; answers its id.
 pub const RESTORE: Declaration = openworks_core::write!(
     "restore",
-    needs: Approve,
+    right: openworks_core::Right::Approve,
     queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     restore,
 );
@@ -401,15 +401,15 @@ fn hours_by_day(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, F
 }
 
 fn submit(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, Word::Write, ReportStep::Submit, Value::Null)
+    moved(call, tx, call.body, ReportStep::Submit, Value::Null)
 }
 
 fn approve(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, Word::Approve, ReportStep::Approve, Value::Null)
+    moved(call, tx, call.body, ReportStep::Approve, Value::Null)
 }
 
 fn reopen(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, Word::Approve, ReportStep::Reopen, Value::Null)
+    moved(call, tx, call.body, ReportStep::Reopen, Value::Null)
 }
 
 fn void(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -417,16 +417,16 @@ fn void(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if reason.is_empty() {
         return Err(Fail::Invalid("a report is voided with a reason".to_owned()));
     }
-    moved(call, tx, id, Word::Approve, ReportStep::Void, text(reason))
+    moved(call, tx, id, ReportStep::Void, text(reason))
 }
 
 fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, Word::Approve, ReportStep::Restore, Value::Null)
+    moved(call, tx, call.body, ReportStep::Restore, Value::Null)
 }
 
-fn moved(call: &Call, tx: &mut dyn Tx, id: &str, word: Word, step: ReportStep, reason: Value) -> Result<String, Fail> {
+fn moved(call: &Call, tx: &mut dyn Tx, id: &str, step: ReportStep, reason: Value) -> Result<String, Fail> {
     let id = id.trim();
-    let from = status(&report(call.who, tx, id, word)?)?;
+    let from = status(&report(call.who, tx, id, step.needs())?)?;
     let to = after(id, from, step)?;
     let params = [org(call.who), text(id), text(to.name()), text(from.name()), reason];
     KEPT.keep(call, tx, id, Basis::Step, &mut |tx| {
@@ -480,9 +480,14 @@ fn after(id: &str, from: ReportStatus, step: ReportStep) -> Result<ReportStatus,
         .ok_or_else(|| Fail::Invalid(format!("report {id} is {} and cannot be {}", from.name(), step.name())))
 }
 
-pub(crate) fn report(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
+pub(crate) fn report(
+    who: &Who,
+    tx: &mut dyn Tx,
+    id: &str,
+    needs: impl Into<openworks_core::Needs>,
+) -> Result<Row, Fail> {
     let row = first(tx.run(GET, &[org(who), text(id)])?)?;
-    job(who, tx, &plain(row.get(JOB)), word)?;
+    job(who, tx, &plain(row.get(JOB)), needs)?;
     Ok(row)
 }
 
@@ -493,7 +498,7 @@ pub(crate) fn editable(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<String, F
 }
 
 pub(crate) fn on_job(who: &Who, tx: &mut dyn Tx, task: &str, job_id: &str) -> Result<(), Fail> {
-    let row = crate::tasks::task(who, tx, task)?;
+    let row = crate::tasks::task(who, tx, task, Word::Write)?;
     if plain(row.get(crate::tasks::JOB_ID)) == job_id {
         Ok(())
     } else {

@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Right, Row, Tx, Value, Who, Word};
 use openworks_db::jobs::GET as JOB;
 use openworks_db::plans::{
     GROUP_ADD, GROUP_SAVE, GROUPS as GROUPS_SQL, KEEP, LINK, TEMPLATE, TEMPLATE_ADD, TEMPLATE_SAVE,
@@ -18,7 +18,7 @@ pub const GROUPS: Declaration =
 /// Saves a job's groups in order from a `job_id` line, then one line per group of tab-separated `id` (empty adds one), `name` and its tasks' ids, comma-separated; answers their ids, a line each.
 pub const GROUPS_SAVE: Declaration = openworks_core::create!(
     "groups-save",
-    needs: Write,
+    right: Right::Plan,
     queries: [JOB, TASK, GROUP_ADD, GROUP_SAVE, UNLINK, LINK],
     save_groups,
 );
@@ -30,7 +30,7 @@ pub const VERSIONS: Declaration =
 /// Puts back the plan of the version with the body's id, keeping the plan it replaces as the job's next version; answers that version's id.
 pub const RESTORE_VERSION: Declaration = openworks_core::create!(
     "restore-version",
-    needs: Write,
+    right: Right::Plan,
     queries: [VERSION, JOB, TASKS, TASK, ADD, SAVE, ARCHIVE, REPORTED, VERSIONS_SQL, KEEP],
     restore_version,
 );
@@ -42,7 +42,7 @@ pub const TEMPLATES: Declaration =
 /// Saves a plan template from `id` (empty adds one) and `name` lines, then one task line each as `tasks/save` takes them, with an empty id; answers its id.
 pub const TEMPLATES_SAVE: Declaration = openworks_core::create!(
     "templates-save",
-    needs: Write,
+    right: Right::Plan,
     queries: [TEMPLATE_ADD, TEMPLATE_SAVE],
     save_template,
 );
@@ -50,7 +50,7 @@ pub const TEMPLATES_SAVE: Declaration = openworks_core::create!(
 /// Replaces the plan of a job from `job_id` and `template_id` lines, keeping the plan it replaces as the job's next version; answers that version's id.
 pub const REPLACE_FROM_TEMPLATE: Declaration = openworks_core::create!(
     "replace-from-template",
-    needs: Write,
+    right: Right::Plan,
     queries: [JOB, TEMPLATE, TASKS, TASK, ADD, SAVE, ARCHIVE, REPORTED, VERSIONS_SQL, KEEP],
     replace_from_template,
 );
@@ -74,7 +74,7 @@ fn save_groups(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let mut body = call.body.lines();
     let job_id = body.next().unwrap_or("").trim();
-    job(who, tx, job_id, Word::Write)?;
+    job(who, tx, job_id, Right::Plan)?;
     let mut saved = Vec::new();
     for (order, line) in (1..).zip(body.filter(|line| !line.trim().is_empty())) {
         let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
@@ -91,7 +91,7 @@ fn save_groups(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         }
         tx.run(UNLINK, &[org(who), text(&id)])?;
         for task_id in tasks.split(',').map(str::trim).filter(|task_id| !task_id.is_empty()) {
-            if plain(task(who, tx, task_id)?.get(JOB_ID)) != job_id {
+            if plain(task(who, tx, task_id, Right::Plan)?.get(JOB_ID)) != job_id {
                 return Err(Fail::Invalid(format!("task {task_id} is not on job {job_id}")));
             }
             tx.run(LINK, &[org(who), text(&id), text(task_id)])?;
@@ -113,7 +113,7 @@ fn versions(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail>
 fn restore_version(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let version = first(tx.run(VERSION, &[org(call.who), text(call.body.trim())])?)?;
     let job_id = plain(version.get(1));
-    job(call.who, tx, &job_id, Word::Write)?;
+    job(call.who, tx, &job_id, Right::Plan)?;
     let number = match version.get(NUMBER) {
         Some(Value::Int(number)) => *number,
         _ => return Err(Fail::Store("a version row holds no number".to_owned())),
@@ -153,7 +153,7 @@ fn save_template(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 fn replace_from_template(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let [job_id, template_id] = lines(call.body)?;
-    job(call.who, tx, job_id, Word::Write)?;
+    job(call.who, tx, job_id, Right::Plan)?;
     let template = first(tx.run(TEMPLATE, &[org(call.who), text(template_id)])?)?;
     replace(
         call,

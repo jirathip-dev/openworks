@@ -11,7 +11,7 @@ mod memory;
 use memory::{ok, send};
 use openworks::Openworks;
 use openworks_core::{Fail, Role, Row, Tx, Value};
-use openworks_db::{AUDIT, EVENT, approvals, job_orders, jobs, members};
+use openworks_db::{AUDIT, EVENT, approvals, job_orders, jobs, members, rights};
 
 #[derive(Clone, Default)]
 struct Store {
@@ -116,8 +116,9 @@ impl Store {
     fn approval_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
         match sql {
             approvals::REQUEST => {
-                self.asked
-                    .push(vec![p[1].clone(), p[2].clone(), p[3].clone(), text("pending")]);
+                let mut row = p[1..4].to_vec();
+                row.extend([text("pending"), p[7].clone()]);
+                self.asked.push(row);
                 vec![vec![p[1].clone()]]
             }
             approvals::PENDING => self
@@ -130,7 +131,7 @@ impl Store {
                 .asked
                 .iter()
                 .filter(|row| row[0] == p[1] && row[3] == text("pending"))
-                .map(|row| vec![row[1].clone()])
+                .map(|row| vec![row[1].clone(), row[4].clone()])
                 .collect(),
             approvals::DECIDE => {
                 for row in self.asked.iter_mut().filter(|row| row[0] == p[1]) {
@@ -150,8 +151,10 @@ impl Tx for Store {
                 let Value::Text(person) = &p[1] else {
                     return Ok(Vec::new());
                 };
-                Role::named(person).map_or_else(Vec::new, |role| vec![vec![text(role.name())]])
+                let role = Role::named(person.split(':').next().unwrap_or_default());
+                role.map_or_else(Vec::new, |role| vec![vec![text(role.name())]])
             }
+            rights::GIVEN if p[1] == text("member:plan") => vec![vec![text("plan")]],
             AUDIT => {
                 self.audits += 1;
                 Vec::new()
@@ -207,7 +210,8 @@ fn a_job_order_keeps_its_draft_revision_with_its_lines_and_prints() {
         (400, "invalid: a job order needs a line".to_owned())
     );
     assert_eq!(answer(&openworks, "/job-orders/save", "viewer", "j1\nGo").0, 403);
-    assert_eq!(answer(&openworks, "/job-orders/save", "member", "j2\nGo").0, 404);
+    assert_eq!(answer(&openworks, "/job-orders/save", "member", "j1\nGo").0, 403);
+    assert_eq!(answer(&openworks, "/job-orders/save", "member:plan", "j2\nGo").0, 404);
     assert_eq!(host.store().audits, 2);
     assert_eq!(host.store().events, [text("job_orders.save"), text("job_orders.save")]);
 }
@@ -216,10 +220,12 @@ fn a_job_order_keeps_its_draft_revision_with_its_lines_and_prints() {
 fn issuing_asks_for_the_job_order_approval_and_a_new_revision_supersedes_the_last() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let first = ok(send(&openworks, "/job-orders/save", "member", "j1\nSet out the yard"));
+    let planner = "member:plan";
+    let first = ok(send(&openworks, "/job-orders/save", planner, "j1\nSet out the yard"));
 
-    let approval = ok(send(&openworks, "/job-orders/issue", "member", &first));
+    let approval = ok(send(&openworks, "/job-orders/issue", planner, &first));
 
+    assert_eq!(host.store().asked[0][4], text("p1"));
     assert_eq!(
         ok(send(&openworks, "/approvals/pending", "viewer", "")),
         format!("{approval}\tjob_order\t{first}")
@@ -238,7 +244,7 @@ fn issuing_asks_for_the_job_order_approval_and_a_new_revision_supersedes_the_las
     ok(send(&openworks, "/job-orders/issue", "owner", &second));
     assert_eq!(
         ok(send(&openworks, "/job-orders/print", "viewer", &first)),
-        "Job order J-2026-1, revision 1\nsuperseded, issued by member\n1. Set out the yard\n"
+        "Job order J-2026-1, revision 1\nsuperseded, issued by member:plan\n1. Set out the yard\n"
     );
     assert_eq!(
         ok(send(&openworks, "/job-orders/print", "viewer", &second)),

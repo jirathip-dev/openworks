@@ -1,8 +1,8 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Row, Tx, Value, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Row, Tx, Value, Word};
 use openworks_db::{SELECTS, TABLES};
 
 /// Writes the caller's whole company to the host's files as a zip, one CSV per table and every attached file; answers its key.
-pub const CREATE: Declaration = Declaration::create("create", Word::Settings, SELECTS, create);
+pub const CREATE: Declaration = Declaration::create("create", Needs::Word(Word::Settings), SELECTS, create);
 
 const ZIP_VERSION: u16 = 20;
 const UTF8_NAMES: u16 = 0x0800;

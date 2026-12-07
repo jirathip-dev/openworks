@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Hours, Mount, Reach, Record, Row, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Hours, Mount, Needs, Reach, Record, Right, Row, Tx, Value, Who, Word};
 use openworks_db::jobs::GET as JOB;
 use openworks_db::projects::GET as PROJECT;
 use openworks_db::reports::REPORTED;
@@ -20,15 +20,15 @@ pub const BY_PROJECT: Declaration =
 
 /// Saves a job's tasks in order from a `job_id` line, then one line per task of tab-separated `id` (empty adds one), `code`, `name`, `color` (#rrggbb), `start_offset` and `days` (whole days), `planned_hours` (hundredths of an hour), `weight` (ten-thousandths), `order` (empty puts it last) and `remark`; answers their ids, a line each.
 pub const SAVE: Declaration =
-    openworks_core::create!("save", needs: Write, queries: [JOB, LIST_SQL, GET_SQL, ADD, SAVE_SQL], save);
+    openworks_core::create!("save", right: Right::Plan, queries: [JOB, LIST_SQL, GET_SQL, ADD, SAVE_SQL], save);
 
 /// Archives the task with the body's id unless hours are reported on it.
 pub const ARCHIVE: Declaration =
-    openworks_core::write!("archive", needs: Write, queries: [GET_SQL, REPORTED, ARCHIVE_SQL], archive);
+    openworks_core::write!("archive", right: Right::Plan, queries: [GET_SQL, REPORTED, ARCHIVE_SQL], archive);
 
 /// Restores the archived task with the body's id.
 pub const RESTORE: Declaration =
-    openworks_core::write!("restore", needs: Write, queries: [GET_SQL, RESTORE_SQL], restore);
+    openworks_core::write!("restore", right: Right::Plan, queries: [GET_SQL, RESTORE_SQL], restore);
 
 const FIELDS: [&str; 11] = [
     "job_id",
@@ -99,7 +99,7 @@ pub(crate) fn line(line: &str) -> Result<Line<'_>, Fail> {
 fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let mut body = call.body.lines();
     let job_id = body.next().unwrap_or("").trim();
-    job(call.who, tx, job_id, Word::Write)?;
+    job(call.who, tx, job_id, Right::Plan)?;
     let lines = body
         .filter(|line| !line.trim().is_empty())
         .map(line)
@@ -123,7 +123,7 @@ pub(crate) fn put(call: &Call, tx: &mut dyn Tx, job_id: &str, lines: Vec<Line>) 
         let order = order.unwrap_or(last + 1);
         last = last.max(order);
         let adds = id.is_empty();
-        if !adds && plain(task(who, tx, id)?.get(JOB_ID)) != job_id {
+        if !adds && plain(task(who, tx, id, Right::Plan)?.get(JOB_ID)) != job_id {
             return Err(Fail::Invalid(format!("task {id} is not on job {job_id}")));
         }
         let id = if adds { (call.fresh)().0 } else { id.to_owned() };
@@ -154,7 +154,7 @@ pub(crate) fn put(call: &Call, tx: &mut dyn Tx, job_id: &str, lines: Vec<Line>) 
 
 fn archive(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
-    task(call.who, tx, id)?;
+    task(call.who, tx, id, Right::Plan)?;
     retire(call, tx, id)
 }
 
@@ -172,16 +172,16 @@ pub(crate) fn retire(call: &Call, tx: &mut dyn Tx, id: &str) -> Result<String, F
 
 fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
-    task(call.who, tx, id)?;
+    task(call.who, tx, id, Right::Plan)?;
     changed(tx.run(RESTORE_SQL, &[org(call.who), text(id)])?)
 }
 
-pub(crate) fn job(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
-    first(tx.run(JOB, &[org(who), text(id), reaching(who, word)])?)
+pub(crate) fn job(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<Row, Fail> {
+    first(tx.run(JOB, &[org(who), text(id), reaching(who, needs)?])?)
 }
 
-pub(crate) fn task(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<Row, Fail> {
-    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, Word::Write)])?)
+pub(crate) fn task(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<Row, Fail> {
+    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, needs)?])?)
 }
 
 pub(crate) fn count(field: &str, value: &str) -> Result<i64, Fail> {

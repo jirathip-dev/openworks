@@ -192,7 +192,7 @@ fn a_thing_keeps_its_tag_name_kind_place_holder_job_and_status() {
     let van = ok_body(save("owner", "\nV-1\nVan one\nVan\nYard\n\n"));
     let lift = ok_body(save("manager", "\nL-2\nLift two\nLift\nBay 4\nj1\nout_of_service"));
     let moved = ok_body(save(
-        "member",
+        "member:equipment",
         &format!("{van}\nV-1\nVan one\nVan\nBay 4\nj1\nin_service"),
     ));
 
@@ -209,7 +209,10 @@ fn a_thing_keeps_its_tag_name_kind_place_holder_job_and_status() {
         save("owner", "\n\nVan two"),
         (400, "invalid: a tag is needed".to_owned())
     );
-    assert_eq!(save("member", "\nV-2\nVan two\n\n\nj2\n").0, 404);
+    assert_eq!(
+        save("member", "\nV-2\nVan two\n\n\nj2\n"),
+        (403, "needs equipment".to_owned())
+    );
     assert_eq!(save("viewer", "\nV-2\nVan two").0, 403);
     assert_eq!(host.store().trail.audits, 3);
     let saves = host
@@ -233,7 +236,7 @@ fn an_overlapping_booking_is_saved_and_both_bookings_show_as_a_clash_until_one_i
     let first = ok_body(at(
         &openworks,
         "book",
-        "member",
+        "member:equipment",
         &format!("{van}\nj1\nt1\n2026-01-05\n2026-01-09"),
     ));
     let second = book(&van, "2026-01-09\n2026-01-12");
@@ -244,10 +247,8 @@ fn an_overlapping_booking_is_saved_and_both_bookings_show_as_a_clash_until_one_i
     let both = format!("equipment_clash\t{first}\t2026-01-05\nequipment_clash\t{second}\t2026-01-09");
     assert_eq!(today(&openworks, "owner"), both);
     assert_eq!(today(&openworks, "manager"), both);
-    assert_eq!(
-        today(&openworks, "member"),
-        format!("equipment_clash\t{first}\t2026-01-05")
-    );
+    assert_eq!(today(&openworks, "member:equipment"), both);
+    assert_eq!(today(&openworks, "member"), "");
     assert_eq!(today(&openworks, "viewer"), "");
     assert_eq!(at(&openworks, "cancel", "manager", &second), (200, second.clone()));
     let again = (400, format!("invalid: booking {second} is cancelled"));
@@ -274,7 +275,7 @@ fn a_swap_moves_a_booking_only_onto_a_thing_of_its_kind_free_for_all_its_days() 
     let taken = (400, format!("invalid: V-3 is booked on those days by {last_day}"));
     assert_eq!(swap("manager", &busy), taken);
     assert_eq!(swap("manager", &lift), (400, "invalid: L-1 is not a Van".to_owned()));
-    assert_eq!(swap("member", &spare).0, 404);
+    assert_eq!(swap("member", &spare).0, 403);
     assert_eq!(clashing(&openworks), [first.clone(), second.clone()]);
     assert_eq!(swap("manager", &spare), (200, second.clone()));
 
@@ -324,7 +325,7 @@ fn a_move_changes_a_bookings_days_and_its_clash_is_checked_again() {
     );
     let order = (400, "invalid: 2026-01-08 is before 2026-01-09".to_owned());
     assert_eq!(move_to("manager", "2026-01-09\n2026-01-08"), order);
-    assert_eq!(move_to("member", "2026-01-20\n2026-01-21").0, 404);
+    assert_eq!(move_to("member", "2026-01-20\n2026-01-21").0, 403);
     assert_eq!(move_to("viewer", "2026-01-20\n2026-01-21").0, 403);
 }
 
@@ -339,7 +340,7 @@ fn a_booking_is_refused_off_its_job_out_of_order_or_out_of_service() {
     assert_eq!(book("manager", "j2\nt1\n2026-01-20\n2026-01-21"), off_job);
     let order = (400, "invalid: 2026-01-21 is before 2026-01-22".to_owned());
     assert_eq!(book("manager", "j2\n\n2026-01-22\n2026-01-21"), order);
-    assert_eq!(book("member", "j2\n\n2026-01-20\n2026-01-21").0, 404);
+    assert_eq!(book("member", "j2\n\n2026-01-20\n2026-01-21").0, 403);
     let broken = format!("{van}\nV-1\nV-1\nVan\nYard\n\nout_of_service");
     done(&openworks, "save", "owner", &broken);
     let out = (400, "invalid: V-1 is out of service".to_owned());
@@ -354,7 +355,7 @@ fn a_need_stays_open_until_a_booking_of_its_kind_fills_it() {
     let van = thing(&openworks, "V-1", "Van");
     let lift = thing(&openworks, "L-1", "Lift");
 
-    let need = done(&openworks, "need", "member", "j1\nt1\nVan\n2026-01-05\n2026-01-09");
+    let need = done(&openworks, "need", "member:plan", "j1\nt1\nVan\n2026-01-05\n2026-01-09");
 
     assert_eq!(
         done(&openworks, "needs", "viewer", ""),
@@ -399,6 +400,7 @@ fn the_timeline_lists_the_live_bookings_meeting_the_days_thing_by_thing() {
 
     assert_eq!(ids(&timeline("viewer")), [&lifted, &early, &late]);
     assert_eq!(ids(&timeline("member")), [&lifted, &late]);
+    assert_eq!(ids(&timeline("member:equipment")), [&lifted, &early, &late]);
     let order = (400, "invalid: 2026-01-05 is before 2026-01-12".to_owned());
     assert_eq!(at(&openworks, "timeline", "viewer", "2026-01-12\n2026-01-05"), order);
 }

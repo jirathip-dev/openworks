@@ -67,7 +67,7 @@ tables! {
     "approval_kinds": ["kind_key", "signature"],
     "approvals": [
         "approval_id", "kind_key", "subject", "state", "asked_by", "asked_at", "asked_note", "proposed",
-        "proposed_by", "proposed_note", "decided_by", "decided_at", "decided_note", "signature"
+        "proposed_by", "proposed_note", "decided_by", "decided_at", "decided_note", "signature", "project_id"
     ],
     "clients": ["client_id", "name", "host_ref", "deactivated_at"],
     "sites": ["site_id", "client_id", "name", "address", "map_url", "deactivated_at", "host_ref"],
@@ -114,5 +114,7 @@ tables! {
     "delivery_photos": ["attachment_id", "delivery_id"],
     "notifications": ["item_id", "person_id", "kind", "cause", "what", "why", "link", "at", "read_at", "resolved_at"],
     "record_versions": ["record", "record_id", "number", "person_id", "operation", "at", "restores", "fields"],
+    "team_rights": ["team_id", "right_key"],
+    "member_rights": ["email", "right_key"],
     "report_plan": ["report_id", "task_id", "note"],
 }

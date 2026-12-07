@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Row, Tx, Value, Who};
+use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Right, Row, Tx, Value, Who};
 use openworks_db::clients::GET as CLIENT;
 use openworks_db::sites::{ADD, DEACTIVATE as DEACTIVATE_SQL, GET as GET_SQL, LIST as LIST_SQL, SAVE as SAVE_SQL};
 
@@ -11,11 +11,12 @@ pub const LIST: Declaration = openworks_core::list!("list", needs: Read, record:
 pub const GET: Declaration = openworks_core::list!("get", needs: Read, record: "sites", queries: [GET_SQL], get);
 
 /// Saves a site from a body of `id`, `client_id`, `name`, `address` and `map_url` lines; an empty id adds one; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [CLIENT, ADD, SAVE_SQL], save);
+pub const SAVE: Declaration =
+    openworks_core::create!("save", right: Right::Plan, queries: [CLIENT, ADD, SAVE_SQL], save);
 
 /// Deactivates the site with the body's id.
 pub const DEACTIVATE: Declaration =
-    openworks_core::write!("deactivate", needs: Write, queries: [DEACTIVATE_SQL], deactivate);
+    openworks_core::write!("deactivate", right: Right::Plan, queries: [DEACTIVATE_SQL], deactivate);
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let client = Value::Text(body.trim().to_owned());

@@ -11,9 +11,6 @@ pub const RESOLVE: &str = "update works.notifications set resolved_at = $4 where
 pub const PEOPLE: &str =
     "select person_id, role from works.members where org_id = $1 and person_id is not null order by person_id";
 
-/// Lists every project member: person and project.
-pub const PROJECT_MEMBERS: &str = "select person_id, project_id from works.project_members where org_id = $1";
-
 /// Lists the seats of jobs not cancelled or finished whose worker is a person: seat, job, title and person.
 pub const SEATED: &str = "select s.seat_id, s.job_id, s.title, w.person_id from works.seats s join works.workers w on w.org_id = s.org_id and w.worker_id = s.worker_id join works.jobs j on j.org_id = s.org_id and j.job_id = s.job_id where s.org_id = $1 and w.person_id is not null and j.status not in ('cancelled', 'finished') order by s.seat_id";
 

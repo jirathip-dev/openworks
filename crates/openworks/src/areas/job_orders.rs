@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Record, Right, Row, Tx, Value, Who, Word};
 use openworks_db::approvals::REQUEST;
 use openworks_db::job_orders::{
     ADD, ADD_LINE, CLEAR, DRAFT, GET as GET_SQL, ISSUE as ISSUE_SQL, LINES, LIST as LIST_SQL, SUPERSEDE,
@@ -36,7 +36,7 @@ pub const PRINT: Declaration = openworks_core::read!("print", needs: Read, queri
 /// Saves a job's draft revision from a body of the job's id, then one line each; with no draft it starts the next revision.
 pub const SAVE: Declaration = openworks_core::write!(
     "save",
-    needs: Write,
+    right: Right::Plan,
     queries: [jobs::GET, DRAFT, ADD, CLEAR, ADD_LINE],
     save,
 );
@@ -44,7 +44,7 @@ pub const SAVE: Declaration = openworks_core::write!(
 /// Issues the draft revision with the body's id, supersedes the job's last issued one and asks for the `job_order` approval; answers the approval's id.
 pub const ISSUE: Declaration = openworks_core::write!(
     "issue",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, jobs::GET, SUPERSEDE, ISSUE_SQL, REQUEST],
     issue,
 );
@@ -55,6 +55,7 @@ const JOB: usize = 1;
 const REVISION: usize = 2;
 const STATUS: usize = 3;
 const ISSUED_BY: usize = 4;
+const PROJECT: usize = 1;
 const NUMBER: usize = 2;
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -65,14 +66,13 @@ fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
 }
 
 fn get(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
-    let row = order(who, tx, body.trim(), Word::Read)?;
+    let (row, _) = order(who, tx, body.trim(), Word::Read)?;
     Ok(vec![with_lines(who, tx, row)?])
 }
 
 fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
-    let row = order(who, tx, call.body.trim(), Word::Read)?;
-    let job = job(who, tx, &plain(row.get(JOB)), Word::Read)?;
+    let (row, job) = order(who, tx, call.body.trim(), Word::Read)?;
     let number = match job.get(NUMBER) {
         Some(Value::Text(number)) => number.clone(),
         _ => plain(job.first()),
@@ -100,7 +100,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if steps.is_empty() {
         return Err(Fail::Invalid("a job order needs a line".to_owned()));
     }
-    job(who, tx, id, Word::Write)?;
+    job(who, tx, id, Right::Plan)?;
     let order = if let Ok(draft) = changed(tx.run(DRAFT, &[org(who), text(id)])?) {
         draft
     } else {
@@ -118,7 +118,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn issue(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let id = call.body.trim();
-    let row = order(who, tx, id, Word::Write)?;
+    let (row, job) = order(who, tx, id, Right::Plan)?;
     if plain(row.get(STATUS)) != "draft" {
         return Err(Fail::Invalid(format!("{id} is issued and does not change")));
     }
@@ -134,14 +134,15 @@ fn issue(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         person,
         Value::Int(call.at),
         text(""),
+        job.get(PROJECT).cloned().unwrap_or(Value::Null),
     ];
     changed(tx.run(REQUEST, &params)?)
 }
 
-fn order(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
+fn order(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<(Row, Row), Fail> {
     let row = first(tx.run(GET_SQL, &[org(who), text(id)])?)?;
-    job(who, tx, &plain(row.get(JOB)), word)?;
-    Ok(row)
+    let job = job(who, tx, &plain(row.get(JOB)), needs)?;
+    Ok((row, job))
 }
 
 fn lines(who: &Who, tx: &mut dyn Tx, row: &Row) -> Result<Vec<String>, Fail> {

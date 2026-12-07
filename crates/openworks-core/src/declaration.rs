@@ -1,9 +1,9 @@
-use crate::{Approval, Fail, Files, Id, Record, Tx, Version, Who, Word};
+use crate::{Approval, Fail, Files, Id, Needs, Record, Right, Tx, Version, Who, Word};
 
 /// The body of a list read: the records of one page.
 pub type Lister = fn(&Who, &mut dyn Tx, &str) -> Result<Vec<Record>, Fail>;
 
-/// What a store handler is called with: the caller, the body, the change's time, a fresh id each time it asks, the host's files, the packs' approval kinds, the operation's name and where it hands the versions it keeps.
+/// What a store handler is called with: the caller, the body, the change's time, a fresh id each time it asks, the host's files, the packs' approval kinds, every declared right, the operation's name and where it hands the versions it keeps.
 pub struct Call<'a> {
     pub who: &'a Who,
     pub body: &'a str,
@@ -11,6 +11,7 @@ pub struct Call<'a> {
     pub fresh: &'a dyn Fn() -> Id,
     pub files: &'a dyn Files,
     pub approvals: &'a [Approval],
+    pub rights: &'a [Right],
     pub operation: &'a str,
     pub kept: &'a dyn Fn(Version),
 }
@@ -32,12 +33,12 @@ pub enum Handler {
     Closed(fn(&Who, &str) -> Result<String, Fail>),
 }
 
-/// An operation's declaration: its name, kind, the word it needs, its queries and its body.
+/// An operation's declaration: its name, kind, the word or right it needs, its queries and its body.
 #[derive(Clone, Copy)]
 pub struct Declaration {
     name: &'static str,
     kind: Kind,
-    needs: Word,
+    needs: Needs,
     queries: &'static [&'static str],
     handler: Handler,
     by_hand: bool,
@@ -55,7 +56,7 @@ impl Declaration {
     /// A read: runs its queries in a transaction and leaves nothing behind.
     pub const fn read(
         name: &'static str,
-        needs: Word,
+        needs: Needs,
         queries: &'static [&'static str],
         handler: fn(&Call, &mut dyn Tx) -> Result<String, Fail>,
     ) -> Self {
@@ -72,7 +73,7 @@ impl Declaration {
     /// A list read: returns records of one kind, each with every extension on that kind under `ext`.
     pub const fn list(
         name: &'static str,
-        needs: Word,
+        needs: Needs,
         record: &'static str,
         queries: &'static [&'static str],
         handler: Lister,
@@ -90,7 +91,7 @@ impl Declaration {
     /// A write: runs its queries in a transaction that also leaves one audit row and one event.
     pub const fn write(
         name: &'static str,
-        needs: Word,
+        needs: Needs,
         queries: &'static [&'static str],
         handler: fn(&Call, &mut dyn Tx) -> Result<String, Fail>,
     ) -> Self {
@@ -107,7 +108,7 @@ impl Declaration {
     /// A create: a write that runs once per `Idempotency-Key` and answers a repeat with its first answer.
     pub const fn create(
         name: &'static str,
-        needs: Word,
+        needs: Needs,
         queries: &'static [&'static str],
         handler: fn(&Call, &mut dyn Tx) -> Result<String, Fail>,
     ) -> Self {
@@ -122,7 +123,7 @@ impl Declaration {
     }
 
     /// A closed operation: answers from who and the input alone, with no store.
-    pub const fn closed(name: &'static str, needs: Word, handler: fn(&Who, &str) -> Result<String, Fail>) -> Self {
+    pub const fn closed(name: &'static str, needs: Needs, handler: fn(&Who, &str) -> Result<String, Fail>) -> Self {
         Self {
             name,
             kind: Kind::Closed,
@@ -143,8 +144,8 @@ impl Declaration {
         self.kind
     }
 
-    /// The word a caller must hold.
-    pub const fn needs(&self) -> Word {
+    /// The word or right a caller must hold.
+    pub const fn needs(&self) -> Needs {
         self.needs
     }
 
@@ -167,7 +168,7 @@ impl Declaration {
     /// What an assistant is offered: members and settings are only ever by hand, a write only as a proposal.
     pub const fn offer(&self) -> Offer {
         match (self.by_hand, self.kind, self.needs) {
-            (true, _, _) | (_, _, Word::Members | Word::Settings) => Offer::ByHand,
+            (true, _, _) | (_, _, Needs::Word(Word::Members | Word::Settings)) => Offer::ByHand,
             (false, Kind::Read | Kind::Closed, _) => Offer::Read,
             (false, Kind::Write | Kind::Create, _) => Offer::Proposal,
         }
@@ -177,34 +178,49 @@ impl Declaration {
 #[macro_export]
 macro_rules! read {
     ($name:literal, needs: $word:ident, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
-        $crate::Declaration::read($name, $crate::Word::$word, &[$($query),*], $handler)
+        $crate::Declaration::read($name, $crate::Needs::Word($crate::Word::$word), &[$($query),*], $handler)
+    };
+    ($name:literal, right: $right:expr, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
+        $crate::Declaration::read($name, $crate::Needs::Right($right), &[$($query),*], $handler)
     };
 }
 
 #[macro_export]
 macro_rules! list {
     ($name:literal, needs: $word:ident, record: $record:literal, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
-        $crate::Declaration::list($name, $crate::Word::$word, $record, &[$($query),*], $handler)
+        $crate::Declaration::list($name, $crate::Needs::Word($crate::Word::$word), $record, &[$($query),*], $handler)
+    };
+    ($name:literal, right: $right:expr, record: $record:literal, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
+        $crate::Declaration::list($name, $crate::Needs::Right($right), $record, &[$($query),*], $handler)
     };
 }
 
 #[macro_export]
 macro_rules! write {
     ($name:literal, needs: $word:ident, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
-        $crate::Declaration::write($name, $crate::Word::$word, &[$($query),*], $handler)
+        $crate::Declaration::write($name, $crate::Needs::Word($crate::Word::$word), &[$($query),*], $handler)
+    };
+    ($name:literal, right: $right:expr, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
+        $crate::Declaration::write($name, $crate::Needs::Right($right), &[$($query),*], $handler)
     };
 }
 
 #[macro_export]
 macro_rules! create {
     ($name:literal, needs: $word:ident, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
-        $crate::Declaration::create($name, $crate::Word::$word, &[$($query),*], $handler)
+        $crate::Declaration::create($name, $crate::Needs::Word($crate::Word::$word), &[$($query),*], $handler)
+    };
+    ($name:literal, right: $right:expr, queries: [$($query:expr),* $(,)?], $handler:expr $(,)?) => {
+        $crate::Declaration::create($name, $crate::Needs::Right($right), &[$($query),*], $handler)
     };
 }
 
 #[macro_export]
 macro_rules! closed {
     ($name:literal, needs: $word:ident, $handler:expr $(,)?) => {
-        $crate::Declaration::closed($name, $crate::Word::$word, $handler)
+        $crate::Declaration::closed($name, $crate::Needs::Word($crate::Word::$word), $handler)
+    };
+    ($name:literal, right: $right:expr, $handler:expr $(,)?) => {
+        $crate::Declaration::closed($name, $crate::Needs::Right($right), $handler)
     };
 }

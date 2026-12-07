@@ -24,7 +24,7 @@ pub(crate) fn board(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record
     let [from, to] = lines(body)?;
     let days = window(date(from)?, date(to)?)?;
     let (first, last) = (days.starts_on().to_string(), days.ends_on().to_string());
-    let scope = reaching(who, Word::Read);
+    let scope = reaching(who, Word::Read)?;
     let jobs = tx.run(BOARD_SQL, &[org(who), text(&first), text(&last), scope.clone()])?;
     let booked = tx.run(BOOKED, &[org(who), text(&first), text(&last), scope.clone()])?;
     let needs = tx.run(NEEDS, &[org(who), scope])?;

@@ -1,4 +1,6 @@
-use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Row, Scope, StageKind, Tx, Value, Who, Word};
+use openworks_core::{
+    Call, Declaration, Fail, Id, Mount, Needs, Reach, Record, Right, Row, Scope, StageKind, Tx, Value, Who, Word,
+};
 use openworks_db::events::SINCE;
 use openworks_db::project_members::{ADD as ADD_MEMBER, CLEAR, LIST as MEMBERS_SQL};
 use openworks_db::projects::{
@@ -28,7 +30,7 @@ pub const CHANGES: Declaration =
 /// Saves a project from `id`, `name`, `client_id`, `site_id`, `scope`, `tags` and `zone` lines, then `stage` when the empty id adds one with its first job, proposed; answers its id.
 pub const SAVE: Declaration = openworks_core::create!(
     "save",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, clients::GET, sites::GET, stages::GET, ADD, SAVE_SQL, jobs::ADD],
     save,
 );
@@ -36,7 +38,7 @@ pub const SAVE: Declaration = openworks_core::create!(
 /// Moves a project from a body of `id`, `stage`, then `reason` and `note` lines when the stage is lost; winning opens and numbers its jobs.
 pub const MOVE_STAGE: Declaration = openworks_core::write!(
     "move-stage",
-    needs: Write,
+    right: Right::Plan,
     queries: [
         GET_SQL, stages::GET, lost_reasons::GET, MOVE, jobs::LIST, jobs::MOVE, series::NEXT, orgs::UTC_OFFSET,
         jobs::BUMP, jobs::SNAPSHOT, versions::LATEST, versions::KEEP,
@@ -45,7 +47,7 @@ pub const MOVE_STAGE: Declaration = openworks_core::write!(
 );
 
 /// Links a project to a parent from a body of `id`, `parent_id` and `link_kind` lines; an empty parent unlinks it.
-pub const LINK: Declaration = openworks_core::write!("link", needs: Write, queries: [GET_SQL, LINK_SQL], link);
+pub const LINK: Declaration = openworks_core::write!("link", right: Right::Plan, queries: [GET_SQL, LINK_SQL], link);
 
 /// Lists the people of the project with the body's id, as records of kind `project_members`.
 pub const MEMBERS: Declaration = openworks_core::list!(
@@ -59,14 +61,14 @@ pub const MEMBERS: Declaration = openworks_core::list!(
 /// Replaces a project's people from a body of its id, then one `person role` line each.
 pub const MEMBERS_SAVE: Declaration = openworks_core::write!(
     "members-save",
-    needs: Write,
+    right: Right::Plan,
     queries: [GET_SQL, members::FIND, project_roles::GET, CLEAR, ADD_MEMBER],
     save_members,
 );
 
 /// Archives the project with the body's id.
 pub const ARCHIVE: Declaration =
-    openworks_core::write!("archive", needs: Write, queries: [GET_SQL, ARCHIVE_SQL], archive).by_hand();
+    openworks_core::write!("archive", right: Right::Plan, queries: [GET_SQL, ARCHIVE_SQL], archive).by_hand();
 
 /// Deletes the project with the body's id and its jobs, unless one of them has a report: no read finds them until restored.
 pub const DELETE: Declaration = openworks_core::write!(
@@ -115,7 +117,7 @@ fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let [limit, offset] = paging(limit, offset)?;
     let params = [
         org(who),
-        reaching(who, Word::Read),
+        reaching(who, Word::Read)?,
         optional(stage),
         optional(client),
         archived,
@@ -143,8 +145,8 @@ fn page(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 }
 
 fn changes(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
-    if reaching(who, Word::Read) != Value::Null {
-        return Err(Fail::Needs(Word::Read));
+    if reaching(who, Word::Read)? != Value::Null {
+        return Err(Fail::Needs(Word::Read.into()));
     }
     let [since, limit] = lines(body)?;
     let since = if since.is_empty() { 0 } else { count("since", since)? };
@@ -190,7 +192,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         if !stage.is_empty() {
             return Err(Fail::Invalid("a project's stage changes by move-stage".to_owned()));
         }
-        project(who, tx, id, Word::Write)?;
+        project(who, tx, id, Right::Plan)?;
         return changed(tx.run(SAVE_SQL, &params)?);
     }
     if kind(who, tx, stage)? != StageKind::Open {
@@ -205,7 +207,7 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn move_stage(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let [id, stage, reason, note] = lines(call.body)?;
-    let row = project(who, tx, id, Word::Write)?;
+    let row = project(who, tx, id, Right::Plan)?;
     let from = kind(who, tx, &plain(row.get(STAGE)))?;
     let to = kind(who, tx, stage)?;
     if !from.moves_to(to) {
@@ -250,7 +252,7 @@ fn lost(who: &Who, tx: &mut dyn Tx, reason: &str, note: &str, at: i64) -> Result
 fn link(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let [id, parent, link_kind] = lines(call.body)?;
-    project(who, tx, id, Word::Write)?;
+    project(who, tx, id, Right::Plan)?;
     if parent.is_empty() != link_kind.is_empty() {
         return Err(Fail::Invalid("a link is a parent and a kind".to_owned()));
     }
@@ -276,7 +278,7 @@ fn save_members(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let mut body = call.body.lines().map(str::trim);
     let id = body.next().unwrap_or("");
-    project(who, tx, id, Word::Write)?;
+    project(who, tx, id, Right::Plan)?;
     let mut people = Vec::new();
     for line in body.filter(|line| !line.is_empty()) {
         let [person, role] = line.split_whitespace().collect::<Vec<_>>()[..] else {
@@ -299,7 +301,7 @@ fn save_members(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 fn archive(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
-    project(call.who, tx, id, Word::Write)?;
+    project(call.who, tx, id, Right::Plan)?;
     changed(tx.run(ARCHIVE_SQL, &[org(call.who), text(id), Value::Int(call.at)])?)
 }
 
@@ -324,18 +326,20 @@ pub(crate) fn unreported(call: &Call, tx: &mut dyn Tx, sql: &'static str, kind: 
     }
 }
 
-pub(crate) fn project(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
-    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, word)])?)
+pub(crate) fn project(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<Row, Fail> {
+    first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, needs)?])?)
 }
 
 pub(crate) fn first(rows: Vec<Row>) -> Result<Row, Fail> {
     rows.into_iter().next().ok_or(Fail::NotFound)
 }
 
-pub(crate) fn reaching(who: &Who, word: Word) -> Value {
-    match who.role.grants(word) {
-        Some(Scope::Own) => text(&who.person.0),
-        _ => Value::Null,
+pub(crate) fn reaching(who: &Who, needs: impl Into<Needs>) -> Result<Value, Fail> {
+    let needs = needs.into();
+    match who.holds(needs) {
+        Some(Scope::Own) => Ok(text(&who.person.0)),
+        Some(Scope::All) => Ok(Value::Null),
+        None => Err(Fail::Needs(needs)),
     }
 }
 
@@ -376,7 +380,7 @@ pub(crate) fn text(value: &str) -> Value {
 }
 
 pub(crate) fn reopened(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<(), Fail> {
-    let row = project(who, tx, id, Word::Write)?;
+    let row = project(who, tx, id, Right::Plan)?;
     if kind(who, tx, &plain(row.get(STAGE)))? != StageKind::Done {
         return Ok(());
     }

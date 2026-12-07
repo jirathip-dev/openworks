@@ -1,4 +1,4 @@
-use crate::{App, Declaration, Fail, Id, Tx, Type, Value, Version, Who, Word};
+use crate::{App, Declaration, Fail, Id, Right, Tx, Type, Value, Version, Who};
 
 /// The body of an extension: its values for each record id it knows, in its field order.
 pub type Extender = fn(&Who, &mut dyn Tx, &[Id]) -> Result<Vec<(Id, Vec<Value>)>, Fail>;
@@ -13,11 +13,11 @@ pub struct Extension {
     pub extend: Extender,
 }
 
-/// A kind of approval a pack asks for, the word an approver needs and whether a yes needs a signature file.
+/// A kind of approval a pack asks for, the right an approver needs and whether a yes needs a signature file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Approval {
     pub key: &'static str,
-    pub needs: Word,
+    pub needs: Right,
     pub signature: bool,
 }
 
@@ -29,9 +29,10 @@ pub struct Print {
     pub template: &'static str,
 }
 
-/// What a pack bundles: extensions, hooks, approval kinds, routes, prints and phone apps.
+/// What a pack bundles: rights, extensions, hooks, approval kinds, routes, prints and phone apps.
 #[derive(Default)]
 pub struct Pack {
+    pub rights: Vec<Right>,
     pub extensions: Vec<&'static Extension>,
     pub hooks: Vec<Box<dyn Hook>>,
     pub approvals: Vec<Approval>,

@@ -19,7 +19,7 @@ use openworks::{Openworks, Period, Series};
 use openworks_core::{Declaration, Fail, Hours, Id, Mount, Reach, Role, Row, Tx, Value};
 use openworks_db::{
     AUDIT, EVENT, clients, events, jobs, lost_reasons, members, orgs, plans, project_members, project_roles, projects,
-    series, sites, stages, tasks,
+    rights, series, sites, stages, tasks,
 };
 
 #[derive(Clone, Default)]
@@ -429,6 +429,7 @@ impl Tx for Store {
                 Value::Text(person) if person.starts_with("member") => vec![vec![text(Role::Member.name())]],
                 _ => vec![vec![text(Role::Owner.name())]],
             },
+            rights::GIVEN => vec![vec![text("plan")]],
             AUDIT => {
                 self.audits += 1;
                 Vec::new()

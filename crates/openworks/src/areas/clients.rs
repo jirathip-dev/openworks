@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Row, Tx, Value, Who};
+use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Right, Row, Tx, Value, Who};
 use openworks_db::clients::{
     ADD, GET as GET_SQL, LIST as LIST_SQL, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SAVE as SAVE_SQL,
     SYNC as SYNC_SQL,
@@ -13,7 +13,7 @@ pub const LIST: Declaration = openworks_core::list!("list", needs: Read, record:
 pub const GET: Declaration = openworks_core::list!("get", needs: Read, record: "clients", queries: [GET_SQL], get);
 
 /// Saves a client from a body of `id`, `name` and `host_ref` lines; an empty id adds one; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [ADD, SAVE_SQL], save);
+pub const SAVE: Declaration = openworks_core::create!("save", right: Right::Plan, queries: [ADD, SAVE_SQL], save);
 
 /// Retires the client with the body's id: no list shows it unless asked for the retired ones.
 pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings, queries: [RETIRE_SQL], retire);
@@ -22,7 +22,7 @@ pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings
 pub const RESTORE: Declaration = openworks_core::write!("restore", needs: Settings, queries: [RESTORE_SQL], restore);
 
 /// Adds or renames the client a host knows by reference, from a body of `host_ref` and `name` lines; answers its id.
-pub const SYNC: Declaration = openworks_core::write!("sync", needs: Write, queries: [SYNC_SQL], sync);
+pub const SYNC: Declaration = openworks_core::write!("sync", right: Right::Plan, queries: [SYNC_SQL], sync);
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let rows = tx.run(LIST_SQL, &[org(who), retired(body)?])?;

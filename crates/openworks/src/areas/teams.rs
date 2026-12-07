@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Tx, Who};
+use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Right, Tx, Who};
 use openworks_db::teams::{ADD, LIST as LIST_SQL, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SAVE as SAVE_SQL};
 
 use crate::clients::{changed, lines, named, org, retired, stamp, unstamp};
@@ -8,7 +8,7 @@ use crate::projects::{records, text};
 pub const LIST: Declaration = openworks_core::list!("list", needs: Read, record: "teams", queries: [LIST_SQL], list);
 
 /// Saves a team from a body of `id` and `name` lines; an empty id adds one; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [ADD, SAVE_SQL], save);
+pub const SAVE: Declaration = openworks_core::create!("save", right: Right::Plan, queries: [ADD, SAVE_SQL], save);
 
 /// Retires the team with the body's id: no list shows it unless asked for the retired ones.
 pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings, queries: [RETIRE_SQL], retire);

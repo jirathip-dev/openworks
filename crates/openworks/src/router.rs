@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use openworks_core::{
-    App, Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Kind, Mount, Pack, Print, Reach,
-    Role, Row, Tx, Value, Who, Word,
+    App, Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Kind, Mount, Needs, Pack, Print,
+    Reach, Right, Rights, Role, Row, Tx, Value, Who,
 };
 
 pub use apps::Served;
@@ -18,6 +18,7 @@ mod idempotency;
 pub(crate) mod json;
 pub(crate) mod kept;
 mod mcp;
+mod rights;
 mod series;
 
 const AFTER_COMMIT_ATTEMPTS: usize = 3;
@@ -41,6 +42,10 @@ pub trait Host {
     fn now(&self) -> i64;
     fn files(&self) -> &dyn Files;
     fn name(&self, key: &str) -> Option<String>;
+
+    fn keeps(&self, _caller: &Caller, _right: Right) -> bool {
+        true
+    }
 }
 
 /// A call to an operation, as the host's transport hands it over.
@@ -64,16 +69,18 @@ pub struct Response {
 pub enum Refused {
     DuplicatePath(String),
     Unscoped(Vec<&'static str>),
+    UndeclaredRight(&'static str),
+    DuplicateRight(&'static str),
     AppPath { path: String, app: String },
     AppClash { path: String, app: String, with: String },
 }
 
-/// An operation an assistant may call: its tool name, its path, the word it needs and whether it reads or proposes.
+/// An operation an assistant may call: its tool name, its path, the word or right it needs and whether it reads or proposes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tool {
     pub name: String,
     pub path: String,
-    pub needs: Word,
+    pub needs: Needs,
     pub offer: Offer,
 }
 
@@ -92,13 +99,15 @@ pub struct Builder<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    rights: Vec<Right>,
     apps: Vec<App>,
 }
 
 impl<H: Host> Builder<H> {
-    /// Adds a pack: its mounts, hooks, extensions, approval kinds, prints and apps.
+    /// Adds a pack: its rights, mounts, hooks, extensions, approval kinds, prints and apps.
     #[must_use]
     pub fn pack(mut self, pack: Pack) -> Self {
+        self.rights.extend(pack.rights);
         self.mounts.extend(pack.mounts);
         self.hooks.extend(pack.hooks);
         self.extensions.extend(pack.extensions);
@@ -129,8 +138,9 @@ impl<H: Host> Builder<H> {
         self
     }
 
-    /// Routes every mounted operation; refuses a duplicate path, an unscoped query or an app at a path in use.
+    /// Routes every mounted operation; refuses a duplicate path, a right declared twice or needed undeclared, an unscoped query or an app at a path in use.
     pub fn build(self) -> Result<Openworks<H>, Refused> {
+        rights::declared(&self.rights, &self.mounts, &self.approvals)?;
         let mut routes = HashMap::new();
         for mount in &self.mounts {
             for &(declaration, reach) in mount.operations() {
@@ -153,6 +163,7 @@ impl<H: Host> Builder<H> {
             extensions: self.extensions,
             approvals: self.approvals,
             prints: self.prints,
+            rights: self.rights,
             apps: self.apps,
         };
         openworks.check().map_err(Refused::Unscoped)?;
@@ -168,6 +179,7 @@ pub struct Openworks<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    rights: Vec<Right>,
     apps: Vec<App>,
 }
 
@@ -182,6 +194,7 @@ impl<H: Host> Openworks<H> {
             extensions: Vec::new(),
             approvals: Vec::new(),
             prints: Vec::new(),
+            rights: Right::CORE.to_vec(),
             apps: crate::APPS.to_vec(),
         }
     }
@@ -270,6 +283,7 @@ impl<H: Host> Openworks<H> {
                 openworks_db::idempotency::SAVE,
                 openworks_db::members::FIND,
                 openworks_db::members::TIE,
+                openworks_db::rights::GIVEN,
                 openworks_db::series::NEXT,
             ]);
         let unscoped = openworks_db::unscoped(compiled);
@@ -318,6 +332,7 @@ impl<H: Host> Openworks<H> {
             person: by,
             org,
             role: Role::Owner,
+            rights: Rights::resolve(Role::Owner, &self.rights, &[], &|_| true),
             via: Via::Person,
         };
         let route = Route {
@@ -329,28 +344,16 @@ impl<H: Host> Openworks<H> {
     }
 
     fn sign_in(&self, tx: &mut dyn Tx, caller: &Caller) -> Result<Who, Fail> {
-        let org = Value::Text(caller.org.0.clone());
-        let person = Value::Text(caller.person.0.clone());
-        let mut rows = tx.run(openworks_db::members::FIND, &[org.clone(), person.clone()])?;
-        let tied = rows.is_empty();
-        if tied {
-            let email = address(&caller.email).map_err(|_| Fail::NotMember)?;
-            rows = tx.run(openworks_db::members::TIE, &[org, person, Value::Text(email)])?;
-        }
-        let role = match rows.first().map(Vec::as_slice) {
-            None => return Err(Fail::NotMember),
-            Some([Value::Text(role)]) => Role::named(role),
-            Some(_) => None,
-        };
+        let (role, rights, tied) = rights::member(tx, caller, &self.rights, &|right| self.host.keeps(caller, right))?;
         let who = Who {
             person: caller.person.clone(),
             org: caller.org.clone(),
-            role: role.ok_or_else(|| Fail::Store("a member row holds no role".to_owned()))?,
+            role,
+            rights,
             via: caller.via,
         };
         if tied {
-            let change = self.change(&who, "orgs.join".to_owned(), &caller.email);
-            self.trail(tx, &change)?;
+            self.trail(tx, &self.change(&who, "orgs.join".to_owned(), &caller.email))?;
         }
         Ok(who)
     }
@@ -370,7 +373,7 @@ impl<H: Host> Openworks<H> {
         self.host.transact(&mut |tx| {
             committed = Vec::new();
             let who = sign(tx)?;
-            if who.role.grants(declaration.needs()).is_none() {
+            if who.holds(declaration.needs()).is_none() {
                 return Err(Fail::Needs(declaration.needs()));
             }
             let operation = format!("{}.{}", route.key, declaration.name());
@@ -390,6 +393,7 @@ impl<H: Host> Openworks<H> {
                 fresh: &|| self.host.id(),
                 files: self.host.files(),
                 approvals: &self.approvals,
+                rights: &self.rights,
                 operation: &operation,
                 kept: &|version| kept.borrow_mut().push(version),
             };

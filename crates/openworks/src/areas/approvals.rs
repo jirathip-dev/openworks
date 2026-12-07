@@ -1,25 +1,27 @@
-use openworks_core::{Approval, Call, Declaration, Fail, Mount, Reach, Tx, Value, Via, Who, Word};
+use openworks_core::{Approval, Call, Declaration, Fail, Mount, Reach, Right, Scope, Tx, Value, Via, Who, Word};
 use openworks_db::approvals::{
     DECIDE as DECIDE_SQL, KIND, OPEN, PENDING as PENDING_SQL, PROPOSE, RECENT as RECENT_SQL, REQUEST as REQUEST_SQL,
     RESET as RESET_SQL, SAVE_KIND as SAVE_KIND_SQL,
 };
 use openworks_db::attachments::FIND as FILE;
+use openworks_db::projects::GET as PROJECT;
 
 use crate::files::lines;
+use crate::projects::{plain, project, reaching};
 
 /// Adds a company's own kind of approval from a body of its key, then `signature` when a yes needs a signature file.
 pub const SAVE_KIND: Declaration =
     openworks_core::write!("save-kind", needs: Settings, queries: [SAVE_KIND_SQL], save_kind);
 
-/// Asks for an approval from a body of `kind subject`, the subject any record by reference, then a note line.
+/// Asks for an approval from a body of `kind subject [project]`, the subject any record by reference, then a note line.
 pub const REQUEST: Declaration =
-    openworks_core::create!("request", needs: Write, queries: [KIND, REQUEST_SQL], request);
+    openworks_core::create!("request", needs: Write, queries: [KIND, PROJECT, REQUEST_SQL], request);
 
-/// Decides a pending approval from a body of `id yes|no [signature file]`, then a note line; an assistant only proposes.
+/// Decides a pending approval from a body of `id yes|no [signature file]`, then a note line, holding its kind's right on its project; an assistant only proposes.
 pub const DECIDE: Declaration = openworks_core::write!(
     "decide",
-    needs: Approve,
-    queries: [OPEN, KIND, FILE, PROPOSE, DECIDE_SQL],
+    needs: Write,
+    queries: [OPEN, KIND, PROJECT, FILE, PROPOSE, DECIDE_SQL],
     decide
 );
 
@@ -34,12 +36,12 @@ pub const RECENT: Declaration = openworks_core::read!("recent", needs: Read, que
 
 pub(crate) const JOB_ORDER: Approval = Approval {
     key: "job_order",
-    needs: Word::Approve,
+    needs: Right::Approve,
     signature: false,
 };
 
 struct Rule {
-    needs: Word,
+    needs: Right,
     signature: bool,
 }
 
@@ -62,8 +64,14 @@ fn save_kind(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 fn request(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let (head, note) = split(call.body)?;
-    let [kind, subject] = head[..] else {
-        return Err(Fail::Invalid("a request needs a kind and a subject".to_owned()));
+    let (kind, subject, on) = match head[..] {
+        [kind, subject] => (kind, subject, Value::Null),
+        [kind, subject, on] => (
+            kind,
+            subject,
+            text(&plain(project(call.who, tx, on, Word::Read)?.first())),
+        ),
+        _ => return Err(Fail::Invalid("a request needs a kind and a subject".to_owned())),
     };
     rule(call, tx, kind)?;
     let id = (call.fresh)().0;
@@ -77,6 +85,7 @@ fn request(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             text(&call.who.person.0),
             Value::Int(call.at),
             text(note),
+            on,
         ],
     )?;
     if asked.is_empty() {
@@ -99,14 +108,16 @@ fn decide(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if !yes && note.is_empty() {
         return Err(Fail::Invalid("a no needs a note".to_owned()));
     }
-    let kind = match tx.run(OPEN, &[org(who), text(id)])?.first().map(Vec::as_slice) {
-        Some([Value::Text(kind)]) => kind.clone(),
+    let (kind, on) = match tx.run(OPEN, &[org(who), text(id)])?.first().map(Vec::as_slice) {
+        Some([Value::Text(kind), on]) => (kind.clone(), on.clone()),
         None => return Err(Fail::NotFound),
-        Some(_) => return Err(Fail::Store("a pending approval row is its kind".to_owned())),
+        Some(_) => return Err(Fail::Store("a pending approval row is its kind and project".to_owned())),
     };
     let rule = rule(call, tx, &kind)?;
-    if who.role.grants(rule.needs).is_none() {
-        return Err(Fail::Needs(rule.needs));
+    match who.holds(rule.needs) {
+        None => return Err(Fail::Needs(rule.needs.into())),
+        Some(Scope::Own) => drop(project(who, tx, &plain(Some(&on)), rule.needs)?),
+        Some(Scope::All) => {}
     }
     let answer = yes_no(yes);
     if who.via == Via::Assistant {
@@ -149,14 +160,18 @@ fn reset(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 }
 
 fn pending(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    Ok(lines(&tx.run(PENDING_SQL, &[org(call.who)])?))
+    Ok(lines(
+        &tx.run(PENDING_SQL, &[org(call.who), reaching(call.who, Word::Read)?])?,
+    ))
 }
 
 fn recent(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    Ok(lines(&tx.run(RECENT_SQL, &[org(call.who)])?))
+    Ok(lines(
+        &tx.run(RECENT_SQL, &[org(call.who), reaching(call.who, Word::Read)?])?,
+    ))
 }
 
-pub(crate) fn needs(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Word, Fail> {
+pub(crate) fn needs(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Right, Fail> {
     rule(call, tx, key).map(|rule| rule.needs)
 }
 
@@ -169,7 +184,7 @@ fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
     }
     match tx.run(KIND, &[org(call.who), text(key)])?.first().map(Vec::as_slice) {
         Some([Value::Text(signature)]) => Ok(Rule {
-            needs: Word::Approve,
+            needs: Right::Approve,
             signature: signature == "yes",
         }),
         None => Err(Fail::Invalid(format!("no approval kind {key}"))),

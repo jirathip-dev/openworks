@@ -9,8 +9,8 @@
 use std::cell::{Cell, RefCell};
 
 use openworks::{Caller, Files, Host, Openworks, Request, Response, Via};
-use openworks_core::{Approval, Fail, Id, Row, Tx, Value, Word};
-use openworks_pack_example::{CHANGES, LONGEST, pack};
+use openworks_core::{Approval, Fail, Id, Row, Tx, Value};
+use openworks_pack_example::{CHANGES, HANDOVER, LONGEST, pack};
 
 #[derive(Default)]
 struct PackHost {
@@ -166,7 +166,7 @@ fn the_pack_brings_its_route_approval_kind_and_print() {
         openworks.approvals(),
         [Approval {
             key: "example.handover",
-            needs: Word::Approve,
+            needs: HANDOVER,
             signature: true,
         }]
     );
