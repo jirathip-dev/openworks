@@ -75,7 +75,7 @@ impl Default for Store {
                 row(&["o1", "r4", "j1", "2026-01-20", "draft"]),
             ],
             approvals: vec![
-                row(&["o1", "a1", "job_order", "j1", "ada", "", "-", "-"]),
+                row(&["o1", "a1", "site_visit", "j1", "ada", "", "-", "-"]),
                 row(&["o1", "a2", "handover", "j2", "ada", "", "-", "-"]),
             ],
             shifts: Vec::new(),
@@ -115,7 +115,7 @@ impl Tx for Store {
             approvals::PENDING => select(&self.approvals, |approval| {
                 approval[0] == p[0] && self.reaches(&approval[3], &p[1])
             }),
-            approvals::KIND if p[1] == text("handover") => vec![vec![text("no")]],
+            approvals::KIND if [text("handover"), text("site_visit")].contains(&p[1]) => vec![vec![text("no")]],
             reports::SHIFTS => select(&self.shifts, |shift| {
                 shift[0] == p[0] && key(&p[1]) <= key(&shift[3]) && key(&shift[3]) <= key(&p[2])
             }),
@@ -140,14 +140,14 @@ fn today_lists_the_starting_jobs_open_seats_and_clashes_the_reports_not_done_and
         "clash\tj2\t2026-01-07",
         "draft\tr1\t2026-01-05",
         "submitted\tr2\t2026-01-06",
-        "approval\ta1\tjob_order",
+        "approval\ta1\tsite_visit",
         "approval\ta2\thandover",
     ]
     .join("\n");
     assert_eq!(today("owner"), all);
     assert_eq!(today("manager"), all);
     assert_eq!(today("member"), "draft\tr1\t2026-01-05");
-    let given = "open_seat\tj1\t2026-01-05\ndraft\tr1\t2026-01-05\napproval\ta1\tjob_order";
+    let given = "open_seat\tj1\t2026-01-05\ndraft\tr1\t2026-01-05\napproval\ta1\tsite_visit";
     assert_eq!(today("member:plan,approve"), given);
     assert_eq!(today("viewer"), "");
     assert_eq!(today("other"), "");
@@ -190,7 +190,7 @@ fn today_lists_a_clash_on_a_job_under_way_whose_worker_s_reported_hours_overlap_
     assert_eq!(today("member"), "draft\tr1\t2026-01-05");
     assert_eq!(
         today("member:plan,approve"),
-        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\ndraft\tr1\t2026-01-05\napproval\ta1\tjob_order"
+        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\ndraft\tr1\t2026-01-05\napproval\ta1\tsite_visit"
     );
     assert_eq!(today("viewer"), "");
 }

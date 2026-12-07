@@ -34,12 +34,6 @@ pub const PENDING: Declaration = openworks_core::read!("pending", needs: Read, q
 /// Lists the latest decisions, a `id kind subject state decided_by note signature` line each, tab-separated.
 pub const RECENT: Declaration = openworks_core::read!("recent", needs: Read, queries: [RECENT_SQL], recent);
 
-pub(crate) const JOB_ORDER: Approval = Approval {
-    key: "job_order",
-    needs: Right::Approve,
-    signature: false,
-};
-
 struct Rule {
     needs: Right,
     signature: bool,
@@ -193,7 +187,7 @@ fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
 }
 
 fn held<'a>(call: &'a Call) -> impl Iterator<Item = &'a Approval> {
-    call.approvals.iter().chain([&JOB_ORDER])
+    call.approvals.iter()
 }
 
 fn split(body: &str) -> Result<(Vec<&str>, &str), Fail> {

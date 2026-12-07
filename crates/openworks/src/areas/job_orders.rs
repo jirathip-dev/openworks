@@ -1,16 +1,15 @@
 use std::fmt::Write as _;
 
 use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Record, Right, Row, Tx, Value, Who, Word};
-use openworks_db::approvals::REQUEST;
 use openworks_db::job_orders::{
-    ADD, ADD_LINE, CLEAR, DRAFT, GET as GET_SQL, ISSUE as ISSUE_SQL, LINES, LIST as LIST_SQL, SUPERSEDE,
+    ADD, ADD_LINE, CLEAR, DRAFT, GET as GET_SQL, ISSUE as ISSUE_SQL, LINES, LIST as LIST_SQL, RECEIVE as RECEIVE_SQL,
+    SUPERSEDE,
 };
-use openworks_db::jobs;
+use openworks_db::{jobs, projects};
 
-use crate::approvals::JOB_ORDER;
 use crate::clients::{changed, org};
 use crate::jobs::job;
-use crate::projects::{first, plain, record, text};
+use crate::projects::{first, plain, project, record, text};
 
 /// Lists the revisions of the job with the body's id, oldest first, as records of kind `job_orders`.
 pub const LIST: Declaration = openworks_core::list!(
@@ -30,7 +29,7 @@ pub const GET: Declaration = openworks_core::list!(
     get,
 );
 
-/// Prints the revision with the body's id as plain text: its job, revision, status and numbered lines.
+/// Prints the revision with the body's id as plain text: its job, revision, status, receipt and numbered lines.
 pub const PRINT: Declaration = openworks_core::read!("print", needs: Read, queries: [GET_SQL, jobs::GET, LINES], print);
 
 /// Saves a job's draft revision from a body of the job's id, then one line each; with no draft it starts the next revision.
@@ -41,22 +40,39 @@ pub const SAVE: Declaration = openworks_core::write!(
     save,
 );
 
-/// Issues the draft revision with the body's id, supersedes the job's last issued one and asks for the `job_order` approval; answers the approval's id.
+/// Issues the draft revision with the body's id once its job has a number, client, site and dates and it has a line, superseding the job's last issued one.
 pub const ISSUE: Declaration = openworks_core::write!(
     "issue",
     right: Right::Plan,
-    queries: [GET_SQL, jobs::GET, SUPERSEDE, ISSUE_SQL, REQUEST],
+    queries: [GET_SQL, jobs::GET, projects::GET, LINES, SUPERSEDE, ISSUE_SQL],
     issue,
 );
 
-const FIELDS: [&str; 6] = ["job_id", "revision", "status", "issued_by", "issued_at", "lines"];
+/// Marks the issued revision with the body's id received by the caller, a member of its job's project.
+pub const RECEIVE: Declaration =
+    openworks_core::write!("receive", needs: Write, queries: [GET_SQL, jobs::GET, RECEIVE_SQL], receive);
+
+const FIELDS: [&str; 8] = [
+    "job_id",
+    "revision",
+    "status",
+    "issued_by",
+    "issued_at",
+    "received_by",
+    "received_at",
+    "lines",
+];
 
 const JOB: usize = 1;
 const REVISION: usize = 2;
 const STATUS: usize = 3;
 const ISSUED_BY: usize = 4;
+const RECEIVED_BY: usize = 6;
 const PROJECT: usize = 1;
 const NUMBER: usize = 2;
+const PLANNED_START: usize = 7;
+const CLIENT: usize = 2;
+const SITE: usize = 3;
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let id = body.trim();
@@ -81,9 +97,12 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         Some(Value::Int(revision)) => *revision,
         _ => return Err(Fail::Store("a job order row holds no revision".to_owned())),
     };
-    let status = match plain(row.get(STATUS)).as_str() {
-        "draft" => "draft".to_owned(),
-        status => format!("{status}, issued by {}", plain(row.get(ISSUED_BY))),
+    let status = match (plain(row.get(STATUS)).as_str(), row.get(RECEIVED_BY)) {
+        ("draft", _) => "draft".to_owned(),
+        (status, Some(Value::Text(lead))) => {
+            format!("{status}, issued by {}, received by {lead}", plain(row.get(ISSUED_BY)))
+        }
+        (status, _) => format!("{status}, issued by {}, not yet received", plain(row.get(ISSUED_BY))),
     };
     let mut print = format!("Job order {number}, revision {revision}\n{status}\n");
     for (at, line) in (1..).zip(lines(who, tx, &row)?) {
@@ -122,21 +141,37 @@ fn issue(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if plain(row.get(STATUS)) != "draft" {
         return Err(Fail::Invalid(format!("{id} is issued and does not change")));
     }
-    let person = text(&who.person.0);
+    let place = project(who, tx, &plain(job.get(PROJECT)), Right::Plan)?;
+    let missing: Vec<&str> = [
+        ("number", job.get(NUMBER)),
+        ("client", place.get(CLIENT)),
+        ("site", place.get(SITE)),
+        ("dates", job.get(PLANNED_START)),
+    ]
+    .into_iter()
+    .filter(|(_, value)| matches!(value, None | Some(Value::Null)))
+    .map(|(name, _)| name)
+    .chain(lines(who, tx, &row)?.is_empty().then_some("lines"))
+    .collect();
+    if !missing.is_empty() {
+        return Err(Fail::Invalid(format!("{id} needs {}", missing.join(", "))));
+    }
     tx.run(SUPERSEDE, &[org(who), text(&plain(row.get(JOB)))])?;
-    changed(tx.run(ISSUE_SQL, &[org(who), text(id), person.clone(), Value::Int(call.at)])?)?;
-    let approval = (call.fresh)().0;
-    let params = [
-        org(who),
-        text(&approval),
-        text(JOB_ORDER.key),
-        text(id),
-        person,
-        Value::Int(call.at),
-        text(""),
-        job.get(PROJECT).cloned().unwrap_or(Value::Null),
-    ];
-    changed(tx.run(REQUEST, &params)?)
+    changed(tx.run(
+        ISSUE_SQL,
+        &[org(who), text(id), text(&who.person.0), Value::Int(call.at)],
+    )?)
+}
+
+fn receive(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let id = call.body.trim();
+    order(who, tx, id, Word::Write)?;
+    let received = tx.run(
+        RECEIVE_SQL,
+        &[org(who), text(id), text(&who.person.0), Value::Int(call.at)],
+    )?;
+    changed(received).map_err(|_| Fail::Invalid(format!("{id} is not the issued revision")))
 }
 
 fn order(who: &Who, tx: &mut dyn Tx, id: &str, needs: impl Into<Needs>) -> Result<(Row, Row), Fail> {
@@ -163,4 +198,5 @@ pub(crate) fn mount() -> Mount {
         .operation(&PRINT, Reach::Org)
         .operation(&SAVE, Reach::Org)
         .operation(&ISSUE, Reach::Org)
+        .operation(&RECEIVE, Reach::Org)
 }

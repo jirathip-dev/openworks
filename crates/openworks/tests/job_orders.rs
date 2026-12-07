@@ -8,10 +8,10 @@
 
 mod memory;
 
-use memory::{ok, send};
+use memory::{T0, ok, send};
 use openworks::Openworks;
 use openworks_core::{Fail, Role, Row, Tx, Value};
-use openworks_db::{AUDIT, EVENT, approvals, job_orders, jobs, members, rights};
+use openworks_db::{AUDIT, EVENT, approvals, job_orders, jobs, members, projects, rights};
 
 #[derive(Clone, Default)]
 struct Store {
@@ -27,16 +27,34 @@ fn text(value: &str) -> Value {
 }
 
 fn job_row(id: &Value, person: &Value) -> Vec<Row> {
-    let staffed = *person == Value::Null || *id == text("j1");
-    if !staffed || ![text("j1"), text("j2")].contains(id) {
+    let Value::Text(id) = id else { return Vec::new() };
+    let (project, number, dates) = match id.as_str() {
+        "j1" => ("p1", Some("J-2026-1"), true),
+        "j2" => ("p1", Some("J-2026-2"), true),
+        "no-number" => ("p1", None, true),
+        "no-client" => ("p0", Some("J-2026-3"), true),
+        "no-site" => ("p2", Some("J-2026-4"), true),
+        "no-dates" => ("p1", Some("J-2026-5"), false),
+        _ => return Vec::new(),
+    };
+    if *person != Value::Null && id != "j1" {
         return Vec::new();
     }
-    let mut row = vec![
-        id.clone(),
-        text("p1"),
-        text(&format!("J-2026-{}", if *id == text("j1") { 1 } else { 2 })),
-    ];
-    row.resize(13, Value::Null);
+    let mut row = vec![text(id), text(project), number.map_or(Value::Null, text)];
+    row.resize(7, Value::Null);
+    row.extend([held("2026-01-05", dates), held("2026-01-09", dates)]);
+    row.resize(14, Value::Null);
+    vec![row]
+}
+
+fn held(value: &str, yes: bool) -> Value {
+    if yes { text(value) } else { Value::Null }
+}
+
+fn project_row(id: &Value) -> Vec<Row> {
+    let mut row = vec![id.clone(), text("Yard")];
+    row.extend([held("c1", *id != text("p0")), held("s1", *id == text("p1"))]);
+    row.resize(15, Value::Null);
     vec![row]
 }
 
@@ -61,12 +79,8 @@ impl Store {
             job_orders::ADD => {
                 let next = self.orders.iter().filter(|row| row[2] == p[2]).count() + 1;
                 let mut row = p.to_vec();
-                row.extend([
-                    Value::Int(i64::try_from(next).unwrap()),
-                    text("draft"),
-                    Value::Null,
-                    Value::Null,
-                ]);
+                row.extend([Value::Int(i64::try_from(next).unwrap()), text("draft")]);
+                row.resize(9, Value::Null);
                 self.orders.push(row);
                 Vec::new()
             }
@@ -85,7 +99,18 @@ impl Store {
                 .iter_mut()
                 .filter(|row| row[1] == p[1] && row[4] == text("draft"))
                 .map(|row| {
-                    row.splice(4.., [text("issued"), p[2].clone(), p[3].clone()]);
+                    row.splice(4..7, [text("issued"), p[2].clone(), p[3].clone()]);
+                    vec![p[1].clone()]
+                })
+                .collect(),
+            job_orders::RECEIVE => self
+                .orders
+                .iter_mut()
+                .filter(|row| row[1] == p[1] && row[4] == text("issued"))
+                .map(|row| {
+                    if row[7] == Value::Null {
+                        row.splice(7..9, [p[2].clone(), p[3].clone()]);
+                    }
                     vec![p[1].clone()]
                 })
                 .collect(),
@@ -109,37 +134,20 @@ impl Store {
                 self.lines.push(p.to_vec());
                 Vec::new()
             }
-            _ => self.approval_rows(sql, p),
+            approvals::REQUEST => {
+                self.asked.push(p.to_vec());
+                vec![vec![p[1].clone()]]
+            }
+            _ => Vec::new(),
         }
     }
 
-    fn approval_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
-        match sql {
-            approvals::REQUEST => {
-                let mut row = p[1..4].to_vec();
-                row.extend([text("pending"), p[7].clone()]);
-                self.asked.push(row);
-                vec![vec![p[1].clone()]]
-            }
-            approvals::PENDING => self
-                .asked
-                .iter()
-                .filter(|row| row[3] == text("pending"))
-                .map(|row| row[..3].to_vec())
-                .collect(),
-            approvals::OPEN => self
-                .asked
-                .iter()
-                .filter(|row| row[0] == p[1] && row[3] == text("pending"))
-                .map(|row| vec![row[1].clone(), row[4].clone()])
-                .collect(),
-            approvals::DECIDE => {
-                for row in self.asked.iter_mut().filter(|row| row[0] == p[1]) {
-                    row[3] = p[2].clone();
-                }
-                Vec::new()
-            }
-            _ => Vec::new(),
+    fn draft(&mut self, id: &str, job: &str, lines: &[&str]) {
+        let mut row = vec![text("o1"), text(id), text(job), Value::Int(1), text("draft")];
+        row.resize(9, Value::Null);
+        self.orders.push(row);
+        for (at, line) in (1..).zip(lines) {
+            self.lines.push(vec![text("o1"), text(id), Value::Int(at), text(line)]);
         }
     }
 }
@@ -164,6 +172,7 @@ impl Tx for Store {
                 Vec::new()
             }
             jobs::GET => job_row(&p[1], &p[2]),
+            projects::GET => project_row(&p[1]),
             _ => self.order_rows(sql, p),
         })
     }
@@ -198,7 +207,7 @@ fn a_job_order_keeps_its_draft_revision_with_its_lines_and_prints() {
     assert_eq!(
         ok(send(&openworks, "/job-orders/get", "viewer", &draft)),
         format!(
-            r#"[{{"id":"{draft}","job_id":"j1","revision":1,"status":"draft","issued_by":null,"issued_at":null,"lines":"Set out the yard\u000aClear the gate","ext":{{}}}}]"#
+            r#"[{{"id":"{draft}","job_id":"j1","revision":1,"status":"draft","issued_by":null,"issued_at":null,"received_by":null,"received_at":null,"lines":"Set out the yard\u000aClear the gate","ext":{{}}}}]"#
         )
     );
     assert_eq!(
@@ -217,57 +226,71 @@ fn a_job_order_keeps_its_draft_revision_with_its_lines_and_prints() {
 }
 
 #[test]
-fn issuing_asks_for_the_job_order_approval_and_a_new_revision_supersedes_the_last() {
+fn an_issue_missing_a_job_field_or_a_line_is_refused_with_its_name() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
-    let planner = "member:plan";
-    let first = ok(send(&openworks, "/job-orders/save", planner, "j1\nSet out the yard"));
+    for (order, job, lines, missing) in [
+        ("r-number", "no-number", &["Go"][..], "number"),
+        ("r-client", "no-client", &["Go"], "client, site"),
+        ("r-site", "no-site", &["Go"], "site"),
+        ("r-dates", "no-dates", &["Go"], "dates"),
+        ("r-lines", "j1", &[], "lines"),
+    ] {
+        host.store().draft(order, job, lines);
+        assert_eq!(
+            answer(&openworks, "/job-orders/issue", "owner", order),
+            (400, format!("invalid: {order} needs {missing}"))
+        );
+    }
+}
 
-    let approval = ok(send(&openworks, "/job-orders/issue", planner, &first));
+#[test]
+fn issue_is_the_plan_sign_off_with_no_approval_and_received_marks_only_that_revision() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let first = ok(send(&openworks, "/job-orders/save", "owner", "j1\nSet out the yard"));
+    let receive = |who: &str, id: &str| answer(&openworks, "/job-orders/receive", who, id);
+    let not_issued = (400, format!("invalid: {first} is not the issued revision"));
 
-    assert_eq!(host.store().asked[0][4], text("p1"));
     assert_eq!(
-        ok(send(&openworks, "/approvals/pending", "viewer", "")),
-        format!("{approval}\tjob_order\t{first}")
+        answer(&openworks, "/job-orders/issue", "member", &first),
+        (403, "needs plan".to_owned())
     );
+    assert_eq!(receive("member", &first), not_issued);
+    host.set_clock(5);
+    assert_eq!(ok(send(&openworks, "/job-orders/issue", "member:plan", &first)), first);
+    assert_eq!(host.store().asked, Vec::<Row>::new());
     assert_eq!(
         answer(&openworks, "/job-orders/issue", "owner", &first),
         (400, format!("invalid: {first} is issued and does not change"))
     );
-    let second = ok(send(
-        &openworks,
-        "/job-orders/save",
-        "owner",
-        "j1\nSet out the yard\nFence the gate",
-    ));
-    assert_ne!(second, first);
+    assert_eq!(receive("viewer", &first).0, 403);
+    host.set_clock(9);
+    assert_eq!(receive("member", &first), (200, first.clone()));
+    host.set_clock(12);
+    assert_eq!(receive("owner", &first), (200, first.clone()));
+    let second = ok(send(&openworks, "/job-orders/save", "owner", "j1\nClear the gate"));
     ok(send(&openworks, "/job-orders/issue", "owner", &second));
+
+    assert_eq!(
+        ok(send(&openworks, "/job-orders/get", "viewer", &first)),
+        format!(
+            r#"[{{"id":"{first}","job_id":"j1","revision":1,"status":"superseded","issued_by":"member:plan","issued_at":{},"received_by":"member","received_at":{},"lines":"Set out the yard","ext":{{}}}}]"#,
+            T0 + 5,
+            T0 + 9
+        )
+    );
     assert_eq!(
         ok(send(&openworks, "/job-orders/print", "viewer", &first)),
-        "Job order J-2026-1, revision 1\nsuperseded, issued by member:plan\n1. Set out the yard\n"
+        "Job order J-2026-1, revision 1\nsuperseded, issued by member:plan, received by member\n1. Set out the yard\n"
     );
     assert_eq!(
         ok(send(&openworks, "/job-orders/print", "viewer", &second)),
-        "Job order J-2026-1, revision 2\nissued, issued by owner\n1. Set out the yard\n2. Fence the gate\n"
+        "Job order J-2026-1, revision 2\nissued, issued by owner, not yet received\n1. Clear the gate\n"
     );
-    let listed = ok(send(&openworks, "/job-orders/list", "viewer", "j1"));
-    assert!(listed.contains(r#""revision":1,"status":"superseded""#), "{listed}");
-    assert!(listed.contains(r#""revision":2,"status":"issued""#), "{listed}");
+    assert_eq!(receive("member", &first), not_issued);
     assert_eq!(
-        answer(&openworks, "/approvals/decide", "member", &format!("{approval} yes")).0,
-        403
-    );
-    assert_eq!(
-        ok(send(
-            &openworks,
-            "/approvals/decide",
-            "manager",
-            &format!("{approval} yes")
-        )),
-        format!("{approval} approved")
-    );
-    assert_eq!(
-        answer(&openworks, "/approvals/save-kind", "owner", "job_order"),
-        (400, "invalid: a pack or the core holds the kind job_order".to_owned())
+        ok(send(&openworks, "/approvals/save-kind", "owner", "job_order")),
+        "job_order"
     );
 }

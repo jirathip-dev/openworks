@@ -213,7 +213,7 @@ Every operation declares `Declared` (`Read`, `Write { class, proposal }`, `Close
 | `crew` (slice 3)                       | `get` T · `seats_save`, `days_save` P                                                                                                                       |
 | `equipment` (slice 3)                  | `list`, `timeline`, `clashes` T · `save`, `book`, `cancel_booking`, `need`, `cancel_need` P                                                                 |
 | `daily_reports` (slice 4)              | `list`, `get`, `hours_by_day`, `print` T · `save`, `submit`, `approve`, `restore` P · `photo_add` H (file) · `void`, `discard` H (delete)                   |
-| `job_orders` (slice 5)                 | `list`, `get`, `print` T · `save`, `issue` P                                                                                                                |
+| `job_orders` (slice 5)                 | `list`, `get`, `print` T · `save`, `issue`, `receive` P                                                                                                     |
 | `approvals` (slice 5)                  | `pending`, `recent` T · `request`, `decide` P · `reset` H (admin)                                                                                           |
 | `today` (slice 6)                      | `get` T                                                                                                                                                     |
 | `members`, `setup`, `audit`, `exports` | `list` / `get` T where it holds no personal contact · every write H (admin)                                                                                 |

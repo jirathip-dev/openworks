@@ -83,7 +83,9 @@ tables! {
         "job_id", "project_id", "number", "status", "at_site", "base_date", "work_days", "planned_start",
         "planned_end", "actual_start", "actual_end", "remark", "finished_at", "deleted_at", "host_ref", "version"
     ],
-    "job_orders": ["job_order_id", "job_id", "revision", "status", "issued_by", "issued_at"],
+    "job_orders": [
+        "job_order_id", "job_id", "revision", "status", "issued_by", "issued_at", "received_by", "received_at"
+    ],
     "job_order_lines": ["job_order_id", "line", "body"],
     "tasks": [
         "task_id", "job_id", "code", "name", "color", "start_offset", "days", "planned_hours", "weight", "sort",

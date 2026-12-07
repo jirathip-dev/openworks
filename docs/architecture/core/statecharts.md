@@ -59,4 +59,4 @@ stateDiagram-v2
     none --> pending: request
 ```
 
-A job order is `draft → issued`; issuing asks for the `job_order` approval and a new revision supersedes the last. An equipment booking is `booked → cancelled`; two live bookings of one thing may not overlap, which the core checks in the booking's transaction.
+A job order is `draft → issued → superseded`; issuing is the sign-off: it needs Plan, names the issuer and time, and is refused until the job has a number, client, site and dates and the revision a line. An issued revision is fixed: a change is a new revision, which supersedes the last. A project member taps Received on the issued revision, which keeps their name and time; a new revision is not yet received. No approval is asked. An equipment booking is `booked → cancelled`; two live bookings of one thing may not overlap, which the core checks in the booking's transaction.

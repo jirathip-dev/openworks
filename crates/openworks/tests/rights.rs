@@ -207,8 +207,9 @@ impl Tx for Store {
                 .approvals
                 .iter()
                 .filter(|(id, _)| *id == p[1] && !self.decided.contains(id))
-                .map(|(_, project)| vec![text("job_order"), project.clone()])
+                .map(|(_, project)| vec![text("site_visit"), project.clone()])
                 .collect(),
+            approvals::KIND => vec![vec![text("no")]],
             approvals::DECIDE => {
                 self.decided.push(p[1].clone());
                 Vec::new()

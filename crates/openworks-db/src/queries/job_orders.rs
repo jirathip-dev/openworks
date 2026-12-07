@@ -1,8 +1,8 @@
-/// Lists a job's revisions, oldest first: id, job, revision, status, issued by, issued at.
-pub const LIST: &str = "select job_order_id, job_id, revision, status, issued_by, issued_at from works.job_orders where org_id = $1 and job_id = $2 order by revision";
+/// Lists a job's revisions, oldest first: id, job, revision, status, issued by, issued at, received by, received at.
+pub const LIST: &str = "select job_order_id, job_id, revision, status, issued_by, issued_at, received_by, received_at from works.job_orders where org_id = $1 and job_id = $2 order by revision";
 
 /// Reads one revision, with the columns `LIST` reads.
-pub const GET: &str = "select job_order_id, job_id, revision, status, issued_by, issued_at from works.job_orders where org_id = $1 and job_order_id = $2";
+pub const GET: &str = "select job_order_id, job_id, revision, status, issued_by, issued_at, received_by, received_at from works.job_orders where org_id = $1 and job_order_id = $2";
 
 /// Reads the id of a job's draft revision.
 pub const DRAFT: &str =
@@ -27,3 +27,6 @@ pub const SUPERSEDE: &str =
 
 /// Issues a draft revision, by whom and when; returns its id when it was a draft.
 pub const ISSUE: &str = "update works.job_orders set status = 'issued', issued_by = $3, issued_at = $4 where org_id = $1 and job_order_id = $2 and status = 'draft' returning job_order_id";
+
+/// Marks an issued revision received, by whom and when, keeping the first; returns its id when it is issued.
+pub const RECEIVE: &str = "update works.job_orders set received_by = coalesce(received_by, $3), received_at = coalesce(received_at, $4) where org_id = $1 and job_order_id = $2 and status = 'issued' returning job_order_id";
