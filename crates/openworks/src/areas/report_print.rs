@@ -2,7 +2,7 @@ use openworks_core::{Call, Declaration, Fail, Mount, Reach, Tx, Value, Word};
 use openworks_db::reports::{
     GET, ISSUES as ISSUES_SQL, PHOTOS as PHOTOS_SQL, PLAN, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER as WEATHER_SQL,
 };
-use openworks_db::{jobs, tasks};
+use openworks_db::{jobs, photos, tasks};
 
 use crate::clients::org;
 use crate::jobs::job;
@@ -10,11 +10,11 @@ use crate::projects::{plain, text};
 use crate::reports::report;
 use crate::router::print::{Field, items, render, shown};
 
-/// Prints the report with the body's id as plain text from its template: its day, version, hours, progress, weather, issues, photos and its plan for the next days.
+/// Prints the report with the body's id as plain text from its template: its day, version, hours, progress, weather, issues, photos with their marks and its plan for the next days.
 pub const PRINT: Declaration = openworks_core::read!(
     "print",
     needs: Read,
-    queries: [GET, jobs::GET, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER_SQL, ISSUES_SQL, PHOTOS_SQL, tasks::LIST, PLAN],
+    queries: [GET, jobs::GET, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER_SQL, ISSUES_SQL, PHOTOS_SQL, photos::MARKS, tasks::LIST, PLAN],
     print,
 );
 
@@ -57,9 +57,15 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let issues = items(&tx.run(ISSUES_SQL, &params)?, |row| {
         vec![("line", shown(row.first())), ("body", shown(row.get(1)))]
     });
-    let photos = items(&tx.run(PHOTOS_SQL, &params)?, |row| {
-        vec![("name", shown(row.get(2))), ("size", shown(row.get(3)))]
-    });
+    let mut photos = Vec::new();
+    for row in tx.run(PHOTOS_SQL, &params)? {
+        let mut photo = vec![
+            ("name", Field::Text(shown(row.get(2)))),
+            ("size", Field::Text(shown(row.get(3)))),
+        ];
+        photo.extend(crate::photos::printed(who, tx, row.first())?);
+        photos.push(photo);
+    }
     let fields = vec![
         ("number", Field::Text(shown(row.get(NUMBER)))),
         ("job", Field::Text(shown(job.get(JOB_NUMBER)))),

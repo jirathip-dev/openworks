@@ -1,5 +1,7 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
-import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
+import { local, mount as draw, type Layout, type Local, type OnFile } from "@jirathip-dev/blocks/shell";
+import { camera } from "./camera.ts";
+import { photoAnswer, photoPage, type Photographed } from "./photo.ts";
 import type { At, Drawn, Entry } from "./screen.ts";
 import * as screens from "./screens.ts";
 import { destinations, filler, frame, type Destination, type Page, type Screen, type Shell, type Slots } from "./shell.ts";
@@ -18,6 +20,8 @@ export type Openworks = {
   slots?: Slots;
   read?: Reads;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
+  photo?: Photographed;
+  file?: OnFile;
 };
 
 export type Mount = Openworks & { root: HTMLElement };
@@ -56,14 +60,15 @@ export const openworks = (o: Openworks): Local => ({
     const at = place(path);
     const shell = (await o.shell?.()) ?? { org: null, waiting: 0 };
     const fill = filler(o.slots ?? {});
-    const own = o.screens?.[at.at];
-    const drawn = own ? await own(fill, at.picked) : await page(o, { ...at, shell, fill });
+    const [photo, own] = [await photoPage(o.photo, at), o.screens?.[at.at]];
+    const drawn = photo ?? (own ? await own(fill, at.picked) : await page(o, { ...at, shell, fill }));
     return frame(at.at, shell, drawn);
   },
   act: async (a, path) => {
     const at = place(path);
     const host = async () => (await o.act?.(a, path)) ?? {};
-    const mine = o.screens?.[at.at] || !built(at.at) ? undefined : await answer(o, at.at, a, at, host);
+    const photo = await photoAnswer(o.photo, a, at);
+    const mine = photo === null && !o.screens?.[at.at] && built(at.at) ? await answer(o, at.at, a, at, host) : photo;
     return mine ?? (await host());
   },
 });
@@ -77,7 +82,7 @@ const layout = (path: string): Layout => ({
 
 export function mount(o: Mount): { close(): void } {
   const look = Object.assign(document.createElement("style"), { textContent: `${theme()}\nhtml{color:var(--fg)}.b-tabs{display:none}` });
-  const page = draw({ root: o.root, layout: layout(place(first(location.hash, entry())).path), sources: { openworks: local(openworks(o)) } });
+  const page = draw({ root: o.root, layout: layout(place(first(location.hash, entry())).path), sources: { openworks: local(openworks(o)) }, blocks: { camera }, ...(o.file ? { file: o.file } : {}) });
   document.head.append(look);
   const go = () => page.layout(layout(place(first(location.hash, entry())).path));
   addEventListener("hashchange", go);

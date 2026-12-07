@@ -1,5 +1,5 @@
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{attachments, deliveries, inspections as sql, jobs, orgs, projects, series, sites};
+use openworks_db::{attachments, deliveries, inspections as sql, jobs, orgs, photos, projects, series, sites};
 
 use crate::table::{Trail, change, select, text};
 
@@ -10,6 +10,7 @@ pub struct Store {
     pub inspections: Vec<Row>,
     pub items: Vec<Row>,
     pub photos: Vec<Row>,
+    pub marks: Vec<Row>,
     pub files: Vec<Row>,
     pub numbers: i64,
     pub trail: Trail,
@@ -111,6 +112,10 @@ impl Store {
                 .map(|f| vec![f[0].clone(), f[2].clone(), f[3].clone()])
                 .collect(),
             sql::INSPECTOR => vec![vec![text(&format!("{}@o.test", plain(&p[1])))]],
+            photos::MARKS => select(&self.marks, |m| m[..2] == p[..2])
+                .into_iter()
+                .map(|m| m[1..].to_vec())
+                .collect(),
             _ => return None,
         })
     }

@@ -17,7 +17,9 @@ Issues
 {{/issues}}
 Photos
 {{#photos}}{{name}}, {{size}} bytes
-{{/photos}}{{#tomorrow}}
+{{#marks}}   {{mark}}
+{{/marks}}{{#key}}   Marked by: {{authors}}
+{{/key}}{{/photos}}{{#tomorrow}}
 Tomorrow plan
 Activity | Planned | Notes
 {{#plan}}{{activity}} | {{planned}} | {{notes}}

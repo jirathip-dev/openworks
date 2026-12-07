@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{attachments, jobs, reports, series, tasks, workers};
+use openworks_db::{attachments, jobs, photos, reports, series, tasks, workers};
 
 use crate::kept::Versions;
 use crate::table::{Trail, change, select, text};
@@ -16,6 +16,7 @@ pub struct Store {
     pub weather: Vec<Row>,
     pub issues: Vec<Row>,
     pub photos: Vec<Row>,
+    pub marks: Vec<Row>,
     pub plan: Vec<Row>,
     pub files: Vec<Row>,
     pub archived: Vec<Value>,
@@ -275,6 +276,10 @@ impl Store {
                 self.files.push(p.to_vec());
                 Vec::new()
             }
+            photos::MARKS => select(&self.marks, |m| m[..2] == p[..2])
+                .into_iter()
+                .map(|m| m[1..].to_vec())
+                .collect(),
             _ => Vec::new(),
         }
     }

@@ -436,6 +436,30 @@ fn a_report_prints_from_its_template_as_its_golden() {
 }
 
 #[test]
+fn a_photo_prints_with_each_of_its_marks_by_author_and_a_key_of_its_authors() {
+    app!(host, post);
+    let id = sample(post);
+    let photo = host.store().photos[0][1].clone();
+    let mark = |kind: &str, note: &str, person: &str, name: &str| {
+        let mut row = vec![text("o1"), photo.clone(), text("m"), text(kind)];
+        row.extend([Value::Int(0), Value::Int(0), Value::Null, Value::Null]);
+        row.extend([text(note), text(person), text(name), Value::Int(1)]);
+        row
+    };
+    host.store().marks = vec![
+        mark("arrow", "", "ada", "Ada Silva"),
+        mark("text", "valve V-12 weeping", "bo", "bo@o.test"),
+        mark("ellipse", "", "ada", "Ada Silva"),
+    ];
+
+    let printed = ok(post("/daily-reports/print", "viewer", &id));
+    assert!(
+        printed.ends_with("Photos\nwall.jpg, 4 bytes\n   Arrow by Ada Silva\n   Note by bo@o.test: valve V-12 weeping\n   Circle by Ada Silva\n   Marked by: Ada Silva, bo@o.test\n"),
+        "{printed}"
+    );
+}
+
+#[test]
 fn an_emptied_report_prints_as_its_golden() {
     app!(_host, post);
     let id = sample(post);

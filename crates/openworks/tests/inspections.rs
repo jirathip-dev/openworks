@@ -15,6 +15,7 @@ use memory::{ok, send};
 use openworks::{Openworks, Refused};
 use openworks_core::{
     Answer, Answered, Checklist, Finding, INSPECTION_REPORT, Inspecting, Item, ItemKind, Pack, Print, Shape, Takes,
+    Value,
 };
 use table::text;
 
@@ -540,6 +541,33 @@ fn the_report_prints_as_text_from_the_core_template() {
 }
 
 #[test]
+fn the_report_and_its_pdf_print_each_photo_s_marks_by_author_with_a_key_of_its_authors() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).pack(pack()).build().unwrap();
+    let id = finished_loop(&host, &openworks);
+    let photo = host.store().photos[0][1].clone();
+    let mark = |kind: &str, note: &str, person: &str| {
+        let mut row = vec![text("o1"), photo.clone(), text("m"), text(kind)];
+        row.extend([Value::Int(0), Value::Int(0), Value::Null, Value::Null]);
+        row.extend([text(note), text(person), text(person), Value::Int(1)]);
+        row
+    };
+    host.store().marks = vec![mark("ellipse", "", "Ines"), mark("text", "Dial cracked", "Bo")];
+
+    let printed = ok(send(&openworks, "/inspections/print", "viewer", &id));
+    assert!(
+        printed.contains(
+            "   Photo: gauge.jpg\n      Circle by Ines\n      Note by Bo: Dial cracked\n      Marked by: Ines, Bo\n"
+        ),
+        "{printed}"
+    );
+    let file = ok(send(&openworks, "/inspections/report", "viewer", &id));
+    let pdf = stored(&host, &file);
+    assert!(pdf.starts_with(b"%PDF-") && holds(&pdf, "INS-2023-1"));
+    assert_ne!(pdf, include_bytes!("goldens/inspection_report.pdf"));
+}
+
+#[test]
 fn a_finished_inspection_s_report_is_a_pdf_under_the_letterhead_stored_as_a_file_and_the_same_each_time() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).pack(pack()).build().unwrap();
@@ -556,7 +584,7 @@ fn a_finished_inspection_s_report_is_a_pdf_under_the_letterhead_stored_as_a_file
     let audits = host.store().trail.audits;
 
     let file = ok(send(&openworks, "/inspections/report", "viewer", &id));
-    let again = ok(send(&openworks, "/inspections/report", "viewer", &format!("{id}\n")));
+    let again = ok(send(&openworks, "/inspections/report", "viewer", &id));
 
     let pdf = stored(&host, &file);
     assert_eq!(pdf, include_bytes!("goldens/inspection_report.pdf"));

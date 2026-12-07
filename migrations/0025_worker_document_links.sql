@@ -1,4 +1,4 @@
-alter table works.worker_documents alter column attachment_id drop not null;
+alter table if exists works.worker_documents alter column attachment_id drop not null;
 
 alter table works.worker_documents add column if not exists link text;
 

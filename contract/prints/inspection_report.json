@@ -22,7 +22,13 @@
       "flag": {"type": "string"}
     }}},
     "photos": {"type": "array", "items": {"type": "object", "properties": {
-      "photo": {"type": "string", "format": "image"}
+      "photo": {"type": "string", "format": "image"},
+      "marks": {"type": "array", "items": {"type": "object", "properties": {
+        "mark": {"type": "string"}
+      }}},
+      "key": {"type": "array", "items": {"type": "object", "properties": {
+        "authors": {"type": "string"}
+      }}}
     }}}
   }}},
   "signed": {"type": "array", "items": {"type": "object", "properties": {

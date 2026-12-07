@@ -10,7 +10,7 @@ export type Decided = "sent" | "approved" | "returned" | "voided";
 
 export type OnSite = { id: string; person: string; hours: string };
 
-export type Photo = { id: string; name: string; src: string };
+export type Photo = { id: string; name: string; src: string; marks?: number; after?: boolean };
 
 export type Earlier = { id: string; day: string; job: string; status: Decided };
 
@@ -44,6 +44,19 @@ const dated = (iso: string) => {
 const tones = { sent: "info", approved: "ok", returned: "warn", voided: "bad" } as const;
 
 const pick = "Pick a job";
+
+const thumb = (p: Photo, n: number): Block => ({
+  type: "row",
+  id: `photo-${p.id}`,
+  title: `Photo ${n}`,
+  subtitle: [p.name, ...(p.after ? ["has after"] : [])].join(" · "),
+  ...(p.marks ? { badge: { text: `✎ ${p.marks}`, tone: "accent" as const } } : {}),
+  tap: { open: `/reports/photo/${p.id}` },
+  accessory: "chevron",
+});
+
+const marked = (photos: Photo[]): Block[] =>
+  photos.some((p) => p.marks !== undefined) ? [{ type: "list", id: "report-photo-marks", rows: photos.map((p, i) => thumb(p, i + 1)) }] : [];
 
 const label = (c: Condition) => c[0].toUpperCase() + c.slice(1);
 
@@ -117,6 +130,7 @@ export const report = (r: DailyReport, fill: Fill): Page => ({
       empty: "No one added yet.",
     },
     { type: "form", id: "report-photos", action: "add-photos", fields: [{ type: "upload", name: "photos", label: "Photos", many: true, capture: true, accept: ["image"], files: r.photos }] },
+    ...marked(r.photos),
     {
       type: "form",
       id: "report-body",

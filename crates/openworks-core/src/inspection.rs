@@ -238,7 +238,14 @@ pub const INSPECTION_REPORT: &[(&str, Shape)] = &[
             ("answer", Shape::Text),
             ("notes", Shape::List(&[("note", Shape::Text)])),
             ("flags", Shape::List(&[("flag", Shape::Text)])),
-            ("photos", Shape::List(&[("photo", Shape::Image)])),
+            (
+                "photos",
+                Shape::List(&[
+                    ("photo", Shape::Image),
+                    ("marks", Shape::List(&[("mark", Shape::Text)])),
+                    ("key", Shape::List(&[("authors", Shape::Text)])),
+                ]),
+            ),
         ]),
     ),
     (

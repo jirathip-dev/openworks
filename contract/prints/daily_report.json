@@ -6,7 +6,9 @@
     "progress": ["task", "percent"],
     "weather": ["starts", "ends", "condition"],
     "issues": ["line", "body"],
-    "photos": ["name", "size"],
+    "photos": ["name", "size", "marks", "key"],
+    "marks": ["mark"],
+    "key": ["authors"],
     "tomorrow": ["plan", "noted"],
     "plan": ["activity", "planned", "notes"],
     "noted": ["plan_note"]

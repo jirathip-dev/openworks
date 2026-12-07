@@ -5,7 +5,7 @@
       "entry": ["crates/openworks-site/shots.mjs"]
     },
     "web": {
-      "entry": ["src/index.ts"],
+      "entry": ["src/index.ts", "test/*.test.ts"],
       "project": ["src/**/*.ts"]
     }
   }

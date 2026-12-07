@@ -138,4 +138,6 @@ tables! {
     "manpower_request_days": ["request_id", "day"],
     "manpower_request_lines": ["line_id", "request_id", "sort", "title", "heads", "hours", "worker_id"],
     "manpower_request_seats": ["seat_id", "line_id"],
+    "photo_marks": ["mark_id", "attachment_id", "person_id", "kind", "at_x", "at_y", "to_x", "to_y", "body", "made_at"],
+    "photo_afters": ["before_id", "after_id", "person_id", "at"],
 }

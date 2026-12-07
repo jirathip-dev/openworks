@@ -11,7 +11,11 @@ Flagged: #data.flagged
   #if item.guidance != "" [_#(item.guidance)_ \ ]
   #for note in item.notes [Note: #note.note \ ]
   #for flag in item.flags [Flagged: #flag.flag \ ]
-  #for photo in item.photos [Photo: #photo.photo \ ]
+  #for photo in item.photos [
+    Photo: #photo.photo \
+    #for mark in photo.marks [#h(1em) #mark.mark \ ]
+    #for key in photo.key [#h(1em) #emph[Marked by: #key.authors] \ ]
+  ]
 ]
 
 #for signed in data.signed [Signed #signed.at: #signed.signature]

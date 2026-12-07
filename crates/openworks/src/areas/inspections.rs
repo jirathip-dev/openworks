@@ -8,7 +8,7 @@ use openworks_db::inspections::{
     GET as GET_SQL, INSPECTOR, ITEM, ITEMS as ITEMS_SQL, LIST as LIST_SQL, PHOTOS as PHOTOS_SQL, START as START_SQL,
     TEMPLATE, TOUCH,
 };
-use openworks_db::{attachments, jobs, orgs, projects, series, sites};
+use openworks_db::{attachments, jobs, orgs, photos as marks, projects, series, sites};
 
 use crate::clients::{changed, lines, org};
 use crate::inspection_templates::item;
@@ -90,7 +90,7 @@ pub const DISCARD: Declaration = openworks_core::write!(
 pub const PRINT: Declaration = openworks_core::read!(
     "print",
     needs: Read,
-    queries: [GET_SQL, sites::GET, jobs::GET, projects::GET, INSPECTOR, ITEMS_SQL, PHOTOS_SQL, FILE],
+    queries: [GET_SQL, sites::GET, jobs::GET, projects::GET, INSPECTOR, ITEMS_SQL, PHOTOS_SQL, marks::MARKS, FILE],
     print,
 );
 
@@ -99,7 +99,7 @@ pub const REPORT: Declaration = openworks_core::write!(
     "report",
     needs: Read,
     queries: [
-        GET_SQL, sites::GET, jobs::GET, projects::GET, INSPECTOR, ITEMS_SQL, PHOTOS_SQL, FILE, orgs::LETTERHEAD,
+        GET_SQL, sites::GET, jobs::GET, projects::GET, INSPECTOR, ITEMS_SQL, PHOTOS_SQL, marks::MARKS, FILE, orgs::LETTERHEAD,
         attachments::ADD,
     ],
     report_pdf,
@@ -404,7 +404,12 @@ fn report(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<Fields, Fail> {
         ("flagged", Field::Text(flagged.to_string())),
         (
             "items",
-            Field::List(items.iter().map(|item| reported(item, &photos)).collect()),
+            Field::List(
+                items
+                    .iter()
+                    .map(|item| reported(who, tx, item, &photos))
+                    .collect::<Result<_, _>>()?,
+            ),
         ),
         ("signed", Field::List(signed)),
     ];
@@ -427,7 +432,7 @@ fn place(who: &Who, tx: &mut dyn Tx, row: &Row) -> Result<[String; 3], Fail> {
     Ok([shown(found.get(2)), shown(found.get(3)), job])
 }
 
-fn reported(item: &Row, photos: &[Row]) -> Fields {
+fn reported(who: &Who, tx: &mut dyn Tx, item: &Row, photos: &[Row]) -> Result<Fields, Fail> {
     let (note, flag) = (plain(item.get(6)), plain(item.get(7)));
     let notes = if note.is_empty() {
         Vec::new()
@@ -438,19 +443,18 @@ fn reported(item: &Row, photos: &[Row]) -> Fields {
         .lines()
         .map(|flag| vec![("flag", Field::Text(flag.to_owned()))])
         .collect();
-    let pictures = photos
-        .iter()
-        .filter(|photo| photo.get(1) == item.first())
-        .map(|photo| {
-            vec![(
-                "photo",
-                Field::Image {
-                    name: shown(photo.get(2)),
-                },
-            )]
-        })
-        .collect();
-    vec![
+    let mut pictures = Vec::new();
+    for photo in photos.iter().filter(|photo| photo.get(1) == item.first()) {
+        let mut picture = vec![(
+            "photo",
+            Field::Image {
+                name: shown(photo.get(2)),
+            },
+        )];
+        picture.extend(crate::photos::printed(who, tx, photo.first())?);
+        pictures.push(picture);
+    }
+    Ok(vec![
         ("line", Field::Text(shown(item.get(1)))),
         ("label", Field::Text(shown(item.get(3)))),
         ("guidance", Field::Text(shown(item.get(4)))),
@@ -459,7 +463,7 @@ fn reported(item: &Row, photos: &[Row]) -> Fields {
         ("notes", Field::List(notes)),
         ("flags", Field::List(flags)),
         ("photos", Field::List(pictures)),
-    ]
+    ])
 }
 
 fn cell(row: &Row, at: usize) -> Value {
