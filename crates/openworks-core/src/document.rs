@@ -68,3 +68,14 @@ impl Chip {
         }
     }
 }
+
+/// A document number as lists show it: four dots, then its last 4 characters when it has more than 4.
+pub fn masked(number: &str) -> String {
+    let count = number.chars().count();
+    let kept: String = number.chars().skip(count.saturating_sub(4)).collect();
+    if count > 4 {
+        format!("••••{kept}")
+    } else {
+        "••••".to_owned()
+    }
+}

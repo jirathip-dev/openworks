@@ -62,6 +62,8 @@ fn add(store: &Store, org: &Value, (id, worker, kind, file, replaces): (&str, &s
         replaces,
         by,
         at,
+        text(&format!("N-{id}")),
+        Value::Null,
     ];
     run(store, worker_documents::ADD, &params).is_ok()
 }
@@ -115,6 +117,7 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
         run(&store, sql, &params).unwrap()
     };
     assert_eq!(read(worker_documents::CURRENT, &["d1"]), Vec::<Row>::new());
+    assert_eq!(read(worker_documents::NUMBER, &["d1"]), [[text("N-d1")]]);
     let (day, p1, size) = (text("2027-03-10"), text("p1"), Value::Int(10));
     let held = [
         text("d2"),
@@ -125,6 +128,8 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
         p1.clone(),
         Value::Int(2),
         Value::Int(1),
+        text("N-d2"),
+        Value::Null,
     ];
     assert_eq!(read(worker_documents::HELD, &["w1"]), [held]);
     let earlier = [
@@ -136,6 +141,8 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
         Value::Int(1),
         p1,
         Value::Int(2),
+        text("N-d1"),
+        Value::Null,
     ];
     assert_eq!(read(worker_documents::EARLIER, &["w1", "first_aid"]), [earlier]);
     let required = read(required_documents::LIST, &["j1"]);

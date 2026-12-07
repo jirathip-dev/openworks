@@ -4,9 +4,11 @@ type Day = string;
 
 type Standing = "valid" | "during" | "before" | "expired";
 
-type Version = { id: string; file: string; added: Day; expires?: Day; replacedBy: string; replacedAt: Day };
+type Numbered = { number?: string; issued?: Day };
 
-type Held = { id: string; type: string; file: string; standing: Standing; added: Day; expires?: Day; earlier: Version[] };
+type Version = Numbered & { id: string; file: string; added: Day; expires?: Day; replacedBy: string; replacedAt: Day };
+
+type Held = Numbered & { id: string; type: string; file: string; standing: Standing; added: Day; expires?: Day; earlier: Version[] };
 
 type Needed = { key: string; type: string; held: Held | null };
 
@@ -65,7 +67,14 @@ const button = (id: string, label: string, action: string, values: Record<string
 
 const view = (id: string) => button(`view-${id}`, "View", "document-view", { document: id });
 
-const line = (h: Held) => `${h.file} · added ${date(h.added)} · ${h.expires ? until[h.standing](h.expires) : "no expiry"}`;
+const masked = (n: string) => {
+  const chars = [...n];
+  return `••••${chars.length > 4 ? chars.slice(-4).join("") : ""}`;
+};
+
+const file = (d: Version | Held) => [d.file, ...(d.number ? [`No. ${masked(d.number)}`] : []), ...(d.issued ? [`issued ${date(d.issued)}`] : [])].join(" · ");
+
+const line = (h: Held) => `${file(h)} · added ${date(h.added)} · ${h.expires ? until[h.standing](h.expires) : "no expiry"}`;
 
 const subtitle = (h: Held) => (h.standing === "valid" ? line(h) : { text: line(h), tone: badges[h.standing].tone });
 
@@ -77,7 +86,7 @@ const earlier = (h: Held): Block => ({
     type: "card",
     id: `version-${v.id}`,
     title: `Replaced by ${v.replacedBy}, ${date(v.replacedAt)}`,
-    subtitle: `${v.file} · added ${date(v.added)} · ${v.expires ? `expired ${date(v.expires)}` : "no expiry"}`,
+    subtitle: `${file(v)} · added ${date(v.added)} · ${v.expires ? `expired ${date(v.expires)}` : "no expiry"}`,
     buttons: [view(v.id)],
   })),
 });

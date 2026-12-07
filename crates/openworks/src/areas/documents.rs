@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 
 use openworks_core::{
     Call, Chip, Date, Declaration, Expiry, Fail, Id, Mount, Reach, Record, Right, Row, Standing, Tx, Value, Who,
-    Window, Word,
+    Window, Word, masked,
 };
 use openworks_db::document_types::{GET as TYPE, LIST as TYPES_SQL, SAVE as TYPE_SAVE_SQL};
 use openworks_db::required_documents::{ADD as REQUIRE_ADD, CLEAR as REQUIRE_CLEAR, LIST as REQUIRED_SQL};
-use openworks_db::worker_documents::{ADD, CURRENT, EARLIER as EARLIER_SQL, FILE as FILE_SQL, HELD as HELD_SQL, HOLDS};
+use openworks_db::worker_documents::{
+    ADD, CURRENT, EARLIER as EARLIER_SQL, FILE as FILE_SQL, HELD as HELD_SQL, HOLDS, NUMBER as NUMBER_SQL,
+};
 use openworks_db::{attachments, jobs, orgs, seats, workers};
 
 use crate::clients::{lines, named, org};
@@ -37,7 +39,7 @@ pub const REQUIRE: Declaration = openworks_core::write!(
     require,
 );
 
-/// Stores a worker's first document of a type from `worker_id`, `type`, `expires_on` (empty for none) and `name` lines, then the content; answers its id.
+/// Stores a worker's first document of a type from `worker_id`, `type`, `expires_on`, `number`, `issued_on` (each empty for none) and `name` lines, then the content; answers its id.
 pub const UPLOAD: Declaration = openworks_core::create!(
     "upload",
     right: Right::Documents,
@@ -46,7 +48,7 @@ pub const UPLOAD: Declaration = openworks_core::create!(
 )
 .by_hand();
 
-/// Stores a new version of the current document with the body's id from `id`, `expires_on` (empty for none) and `name` lines, then the content; answers its id.
+/// Stores a new version of the current document with the body's id from `id`, `expires_on`, `number`, `issued_on` (each empty for none) and `name` lines, then the content; answers its id.
 pub const REPLACE: Declaration = openworks_core::create!(
     "replace",
     right: Right::Documents,
@@ -71,11 +73,15 @@ pub const CREW: Declaration = openworks_core::read!(
     crew,
 );
 
+/// Answers the full number of the document with the body's id, current or earlier; lists show it masked.
+pub const NUMBER: Declaration = openworks_core::read!("number", right: Right::Documents, queries: [NUMBER_SQL], number);
+
 /// Answers the file of the document with the body's id, current or earlier, as it was sent.
 pub const FILE: Declaration = openworks_core::read!("file", needs: Read, queries: [FILE_SQL], file).by_hand();
 
 const TAG: &str = "documents/";
 const EXPIRES: usize = 4;
+const NUMBERED: usize = 8;
 
 fn types(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
     records(tx.run(TYPES_SQL, &[org(who)])?, &["name", "sort"])
@@ -126,13 +132,15 @@ struct Version<'a> {
     key: &'a str,
     replaces: Value,
     expires_on: &'a str,
+    number: &'a str,
+    issued_on: &'a str,
     name: &'a str,
     content: &'a str,
 }
 
 fn upload(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
-    let [worker, key, expires_on, name, content] = parts(call.body)?;
+    let [worker, key, expires_on, number, issued_on, name, content] = parts(call.body)?;
     first(tx.run(workers::GET, &[org(who), text(worker)])?)?;
     first(tx.run(TYPE, &[org(who), text(key)])?)?;
     if !tx.run(HOLDS, &[org(who), text(worker), text(key)])?.is_empty() {
@@ -149,6 +157,8 @@ fn upload(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             key,
             replaces,
             expires_on,
+            number,
+            issued_on,
             name,
             content,
         },
@@ -157,7 +167,7 @@ fn upload(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 fn replace(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
-    let [id, expires_on, name, content] = parts(call.body)?;
+    let [id, expires_on, number, issued_on, name, content] = parts(call.body)?;
     let Some(old) = tx.run(CURRENT, &[org(who), text(id)])?.into_iter().next() else {
         first(tx.run(FILE_SQL, &[org(who), text(id)])?)?;
         return Err(Fail::Invalid(format!(
@@ -174,6 +184,8 @@ fn replace(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             key: &key,
             replaces,
             expires_on,
+            number,
+            issued_on,
             name,
             content,
         },
@@ -195,11 +207,23 @@ fn parts<const N: usize>(body: &str) -> Result<[&str; N], Fail> {
     Ok(found.map(Option::unwrap_or_default))
 }
 
+fn day(line: &str) -> Result<Option<Date>, Fail> {
+    match line {
+        "" => Ok(None),
+        day => date(day).map(Some),
+    }
+}
+
 fn add(call: &Call, tx: &mut dyn Tx, version: &Version) -> Result<String, Fail> {
-    let expires_on = match version.expires_on {
-        "" => Value::Null,
-        day => text(&date(day)?.to_string()),
-    };
+    let (expires_on, issued_on) = (day(version.expires_on)?, day(version.issued_on)?);
+    if let (Some(issued), Some(expires)) = (issued_on, expires_on)
+        && issued > expires
+    {
+        return Err(Fail::Invalid(format!(
+            "a document issued on {issued} cannot expire before it, on {expires}"
+        )));
+    }
+    let optional = |line: Option<String>| line.map_or(Value::Null, |line| text(&line));
     let tag = format!("{TAG}{}", version.worker);
     let file = store(call, tx, &tag, version.name, version.content.as_bytes())?;
     let id = (call.fresh)().0;
@@ -211,10 +235,12 @@ fn add(call: &Call, tx: &mut dyn Tx, version: &Version) -> Result<String, Fail> 
             text(version.worker),
             text(version.key),
             text(&file),
-            expires_on,
+            optional(expires_on.map(|day| day.to_string())),
             version.replaces.clone(),
             text(&call.who.person.0),
             Value::Int(call.at),
+            optional(Some(version.number.to_owned()).filter(|number| !number.is_empty())),
+            optional(issued_on.map(|day| day.to_string())),
         ],
     )?;
     Ok(id)
@@ -231,6 +257,13 @@ fn expiry(row: &Row) -> Result<Expiry, Fail> {
     }
 }
 
+fn masking(mut row: Row) -> Row {
+    if let Some(Value::Text(number)) = row.get_mut(NUMBERED) {
+        *number = masked(number);
+    }
+    row
+}
+
 fn held(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let worker = call.body.trim();
@@ -239,14 +272,25 @@ fn held(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let days = Window::new(today, today).ok_or_else(|| Fail::Store("a day is a window".to_owned()))?;
     let mut documents = Vec::new();
     for row in tx.run(HELD_SQL, &[org(who), text(worker)])? {
+        let row = masking(row);
         let standing = Standing::of(Some(expiry(&row)?), today, days);
         let mut values = row.into_iter();
         let id = Id(plain(values.next().as_ref()));
         let mut fields = vec![("worker_id", text(worker))];
         fields.extend(
-            ["type", "name", "size", "expires_on", "added_by", "added_at", "earlier"]
-                .into_iter()
-                .zip(values),
+            [
+                "type",
+                "name",
+                "size",
+                "expires_on",
+                "added_by",
+                "added_at",
+                "earlier",
+                "number",
+                "issued_on",
+            ]
+            .into_iter()
+            .zip(values),
         );
         fields.insert(2, ("standing", text(standing.name())));
         documents.push(Record { id, fields });
@@ -260,6 +304,7 @@ fn held(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn earlier(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
     let [worker, key] = lines(body)?;
     let rows = tx.run(EARLIER_SQL, &[org(who), text(worker), text(key)])?;
+    let rows = rows.into_iter().map(masking).collect();
     let fields = [
         "name",
         "size",
@@ -268,6 +313,8 @@ fn earlier(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> 
         "added_at",
         "replaced_by",
         "replaced_at",
+        "number",
+        "issued_on",
     ];
     records(rows, &fields)
 }
@@ -298,7 +345,8 @@ fn crew(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             continue;
         };
         if !holding.contains_key(worker) {
-            holding.insert(worker.clone(), tx.run(HELD_SQL, &[org(who), text(worker)])?);
+            let rows = tx.run(HELD_SQL, &[org(who), text(worker)])?;
+            holding.insert(worker.clone(), rows.into_iter().map(masking).collect());
         }
         let held = holding.get(worker).map_or(&[][..], Vec::as_slice);
         let mut standings = Vec::new();
@@ -336,6 +384,8 @@ fn need(seat_id: &str, key: &str, standing: Standing, document: Option<&Row>) ->
         ("standing", text(standing.name())),
         ("document_id", column(0)),
         ("expires_on", column(EXPIRES)),
+        ("number", column(NUMBERED)),
+        ("issued_on", column(NUMBERED + 1)),
     ];
     Record {
         id: Id(format!("{seat_id}/{key}")),
@@ -352,6 +402,11 @@ fn types_of(needed: &[Row], title: &str) -> Vec<String> {
         }
     }
     keys
+}
+
+fn number(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let row = first(tx.run(NUMBER_SQL, &[org(call.who), text(call.body.trim())])?)?;
+    Ok(plain(row.first()))
 }
 
 fn file(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -372,5 +427,6 @@ pub(crate) fn mount() -> Mount {
         .operation(&HELD, Reach::Org)
         .operation(&EARLIER, Reach::Org)
         .operation(&CREW, Reach::Org)
+        .operation(&NUMBER, Reach::Org)
         .operation(&FILE, Reach::Org)
 }

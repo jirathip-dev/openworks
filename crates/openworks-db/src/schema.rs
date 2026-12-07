@@ -130,7 +130,8 @@ tables! {
     "report_plan": ["report_id", "task_id", "note"],
     "document_types": ["type_key", "name", "sort"],
     "worker_documents": [
-        "document_id", "worker_id", "type_key", "attachment_id", "expires_on", "replaces", "added_by", "added_at"
+        "document_id", "worker_id", "type_key", "attachment_id", "expires_on", "replaces", "added_by", "added_at",
+        "number", "issued_on"
     ],
     "required_documents": ["job_id", "title", "type_key"],
 }

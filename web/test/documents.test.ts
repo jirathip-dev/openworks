@@ -121,3 +121,17 @@ test("a document that runs out during the job draws the amber chip and names its
   const card = find(modal(blocks, "documents-w3").blocks, "need-first_aid");
   assert.deepEqual(card?.type === "card" && card.badge, { text: "expires during job", tone: "warn" });
 });
+
+test("a document's number shows masked to its last 4 characters with its issue date, in the card and its earlier versions", async () => {
+  const numbered = { ...held("d33", "Working at height", "before", "2026-12-11", [{ ...old("d32", "Ana Silva", "2024-12-02"), number: "WAH-20221130", issued: "2022-11-28" }]), number: "WAH-20241202", issued: "2024-11-29" };
+  const short = { ...held("d41", "Forklift licence", "valid", "2030-06-02"), number: "F12" };
+  const popover = modal(await drawn([{ ...ben, needed: [{ key: "height", type: "Working at height", held: numbered }], other: [short] }]), "documents-w2");
+  const subtitle = (id: string) => {
+    const b = find(popover.blocks, id);
+    return b?.type === "card" ? b.subtitle : undefined;
+  };
+  assert.deepEqual(subtitle("need-height"), { text: "d33.pdf · No. ••••1202 · issued 29 Nov 2024 · added 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
+  assert.equal(subtitle("version-d32"), "d32.pdf · No. ••••1130 · issued 28 Nov 2022 · added 30 Nov 2022 · expired 1 Dec 2024");
+  assert.equal(subtitle("other-d41"), "d41.pdf · No. •••• · added 2 Dec 2024 · expires 2 Jun 2030");
+  assert.ok(!JSON.stringify(popover).includes("WAH-"));
+});
