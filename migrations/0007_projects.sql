@@ -57,4 +57,6 @@ create table if not exists works.project_members (
     primary key (org_id, project_id, person_id, role_key),
     foreign key (org_id, project_id) references works.projects (org_id, project_id),
     foreign key (org_id, role_key) references works.project_roles (org_id, role_key)
-)
+);
+
+alter table works.projects add column if not exists deleted_at bigint

@@ -63,7 +63,7 @@ tables! {
     "idempotency": ["operation", "idempotency_key", "answer", "at"],
     "attachments": ["attachment_id", "tag", "name", "size", "at"],
     "series": ["series_key", "period", "last"],
-    "members": ["email", "person_id", "role"],
+    "members": ["email", "person_id", "role", "retired_at"],
     "approval_kinds": ["kind_key", "signature"],
     "approvals": [
         "approval_id", "kind_key", "subject", "state", "asked_by", "asked_at", "asked_note", "proposed",
@@ -76,12 +76,12 @@ tables! {
     "project_roles": ["role_key", "name"],
     "projects": [
         "project_id", "name", "client_id", "site_id", "scope", "tags", "zone", "stage_key", "parent_id",
-        "link_kind", "won_at", "lost_at", "lost_reason", "lost_note", "archived_at", "host_ref"
+        "link_kind", "won_at", "lost_at", "lost_reason", "lost_note", "archived_at", "deleted_at", "host_ref"
     ],
     "project_members": ["project_id", "person_id", "role_key"],
     "jobs": [
         "job_id", "project_id", "number", "status", "at_site", "base_date", "work_days", "planned_start",
-        "planned_end", "actual_start", "actual_end", "remark", "finished_at", "host_ref"
+        "planned_end", "actual_start", "actual_end", "remark", "finished_at", "deleted_at", "host_ref"
     ],
     "job_orders": ["job_order_id", "job_id", "revision", "status", "issued_by", "issued_at"],
     "job_order_lines": ["job_order_id", "line", "body"],
@@ -89,9 +89,9 @@ tables! {
         "task_id", "job_id", "code", "name", "color", "start_offset", "days", "planned_hours", "weight", "sort",
         "remark", "archived_at", "host_ref"
     ],
-    "teams": ["team_id", "name"],
+    "teams": ["team_id", "name", "retired_at"],
     "workers": ["worker_id", "name", "title", "team_id", "company", "person_id", "active"],
-    "equipment": ["equipment_id", "tag", "name", "kind", "place", "holder_job_id", "status"],
+    "equipment": ["equipment_id", "tag", "name", "kind", "place", "holder_job_id", "status", "retired_at"],
     "equipment_bookings": ["booking_id", "equipment_id", "job_id", "task_id", "starts_on", "ends_on", "status"],
     "equipment_needs": ["need_id", "job_id", "task_id", "kind", "starts_on", "ends_on", "booking_id"],
     "task_groups": ["group_id", "job_id", "name", "sort"],

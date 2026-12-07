@@ -5,6 +5,8 @@ create table if not exists works.teams (
     primary key (org_id, team_id)
 );
 
+alter table works.teams add column if not exists retired_at bigint;
+
 create table if not exists works.workers (
     org_id text not null references works.orgs (org_id),
     worker_id text not null,

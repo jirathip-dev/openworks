@@ -39,7 +39,10 @@ impl Tx for Store {
         }
         Ok(match sql {
             clients::LIST => {
-                let mut rows = select(&self.clients, |row| row[0] == p[0]);
+                let retired = p[1] == Value::Int(1);
+                let mut rows = select(&self.clients, |row| {
+                    row[0] == p[0] && (row[4] != Value::Null) == retired
+                });
                 rows.sort_by_key(|row| format!("{:?}", row[1]));
                 rows
             }
@@ -57,7 +60,8 @@ impl Tx for Store {
             }
             clients::SYNC => change(&mut self.clients, by_ref, |row| row[2] = p[2].clone()),
             clients::SAVE => change(&mut self.clients, keyed, |row| row[2..4].clone_from_slice(&p[2..4])),
-            clients::DEACTIVATE => change(&mut self.clients, keyed, deactivate(&p[2])),
+            clients::RETIRE => change(&mut self.clients, keyed, deactivate(&p[2])),
+            clients::RESTORE => change(&mut self.clients, keyed, |row| row[4] = Value::Null),
             sites::LIST => select(&self.sites, |row| row[0] == p[0] && row[2] == p[1]),
             sites::GET => select(&self.sites, keyed),
             sites::ADD => {
@@ -109,18 +113,25 @@ fn a_client_is_saved_listed_got_and_renamed() {
 }
 
 #[test]
-fn a_client_is_deactivated_once_and_keeps_its_first_time() {
+fn a_client_is_retired_once_keeps_its_first_time_and_is_restored() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     let id = ok(send(&openworks, "/clients/save", "owner", "\nAcme"));
 
-    ok(send(&openworks, "/clients/deactivate", "owner", &id));
+    ok(send(&openworks, "/clients/retire", "owner", &id));
     host.set_clock(5);
-    ok(send(&openworks, "/clients/deactivate", "owner", &id));
+    ok(send(&openworks, "/clients/retire", "owner", &id));
 
     assert!(ok(send(&openworks, "/clients/get", "owner", &id)).contains(&format!(r#""deactivated_at":{T0},"#)));
-    assert_eq!(send(&openworks, "/clients/deactivate", "other", &id).status, 404);
-    assert_eq!(host.store().trail.events.last().unwrap().0, text("clients.deactivate"));
+    assert_eq!(ok(send(&openworks, "/clients/list", "owner", "")), "[]");
+    assert!(ok(send(&openworks, "/clients/list", "owner", "yes")).contains(&id));
+    assert_eq!(send(&openworks, "/clients/retire", "other", &id).status, 404);
+    assert_eq!(send(&openworks, "/clients/retire", "manager", &id).status, 403);
+    assert_eq!(host.store().trail.events.last().unwrap().0, text("clients.retire"));
+
+    ok(send(&openworks, "/clients/restore", "owner", &id));
+    assert!(ok(send(&openworks, "/clients/list", "owner", "")).contains(&id));
+    assert_eq!(host.store().trail.events.last().unwrap().0, text("clients.restore"));
 }
 
 #[test]

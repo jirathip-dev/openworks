@@ -1,10 +1,13 @@
 use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Role, Tx, Value, Who};
-use openworks_db::members::{HOLDING, LIST as LIST_SQL, REMOVE as REMOVE_SQL, SET as SET_SQL};
+use openworks_db::members::{
+    HOLDING, LIST as LIST_SQL, REMOVE as REMOVE_SQL, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SET as SET_SQL,
+};
 
+use crate::clients::{changed, retired};
 use crate::router::address;
 use crate::{Host, Openworks};
 
-/// Lists the org's members, one `email role` a line.
+/// Lists the org's members, the retired ones when the body is `yes`, one `email role` a line.
 pub const LIST: Declaration = openworks_core::read!("members", needs: Read, queries: [LIST_SQL], list).by_hand();
 
 /// Adds a member by email or changes their role, from a body of `email role`.
@@ -14,10 +17,18 @@ pub const SET: Declaration = openworks_core::write!("set-member", needs: Members
 pub const REMOVE: Declaration =
     openworks_core::write!("remove-member", needs: Members, queries: [HOLDING, REMOVE_SQL], remove);
 
+/// Retires the member with the body's email: they cannot sign in until restored, and keep their role.
+pub const RETIRE: Declaration =
+    openworks_core::write!("retire-member", needs: Members, queries: [HOLDING, RETIRE_SQL], retire);
+
+/// Restores the retired member with the body's email, with the role they held.
+pub const RESTORE: Declaration =
+    openworks_core::write!("restore-member", needs: Members, queries: [RESTORE_SQL], restore);
+
 fn list(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
     let lines = tx
-        .run(LIST_SQL, &[org(who)])?
+        .run(LIST_SQL, &[org(who), retired(call.body)?])?
         .iter()
         .map(|row| match row.as_slice() {
             [Value::Text(email), Value::Text(role)] => Ok(format!("{email} {role}")),
@@ -54,6 +65,17 @@ fn remove(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     Ok(email)
 }
 
+fn retire(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let email = address(call.body)?;
+    keep_an_owner(call.who, tx, &email, Role::Viewer)?;
+    changed(tx.run(RETIRE_SQL, &[org(call.who), Value::Text(email), Value::Int(call.at)])?)
+}
+
+fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let email = address(call.body)?;
+    changed(tx.run(RESTORE_SQL, &[org(call.who), Value::Text(email)])?)
+}
+
 fn keep_an_owner(who: &Who, tx: &mut dyn Tx, email: &str, becomes: Role) -> Result<(), Fail> {
     let owners = tx.run(HOLDING, &[org(who), Value::Text(Role::Owner.name().to_owned())])?;
     let another = owners
@@ -75,6 +97,8 @@ pub(crate) fn mount() -> Mount {
         .operation(&LIST, Reach::Org)
         .operation(&SET, Reach::Org)
         .operation(&REMOVE, Reach::Org)
+        .operation(&RETIRE, Reach::Org)
+        .operation(&RESTORE, Reach::Org)
 }
 
 impl<H: Host> Openworks<H> {

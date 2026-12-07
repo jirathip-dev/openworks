@@ -6,3 +6,5 @@ create table if not exists works.members (
     primary key (org_id, email),
     unique (org_id, person_id)
 );
+
+alter table works.members add column if not exists retired_at bigint

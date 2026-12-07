@@ -20,4 +20,6 @@ create table if not exists works.jobs (
     check (planned_start <= planned_end),
     check (actual_start <= actual_end),
     check (status = 'proposed' or number is not null)
-)
+);
+
+alter table works.jobs add column if not exists deleted_at bigint

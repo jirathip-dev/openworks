@@ -1,20 +1,27 @@
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Window, Word};
 use openworks_db::equipment::{
     ADD, BOOK, BOOKING, CANCEL as CANCEL_SQL, CLASHES, FILL, GET_NEED, LIST as LIST_SQL, LOCK, MOVE as MOVE_SQL,
-    NEED as NEED_SQL, NEEDS as NEEDS_SQL, RELEASE, SAVE as SAVE_SQL, SWAP as SWAP_SQL, TIMELINE as TIMELINE_SQL,
+    NEED as NEED_SQL, NEEDS as NEEDS_SQL, RELEASE, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SAVE as SAVE_SQL,
+    SWAP as SWAP_SQL, TIMELINE as TIMELINE_SQL,
 };
 use openworks_db::{jobs::GET as JOB, tasks::GET as TASK};
 
-use crate::clients::{changed, lines, named, optional, org};
+use crate::clients::{changed, lines, named, optional, org, retired, stamp, unstamp};
 use crate::jobs::{date, job, window};
 use crate::projects::{first, plain, reaching, records, text};
 
-/// Lists every bookable thing by tag, as records of kind `equipment`.
+/// Lists every bookable thing by tag, the retired ones when the body is `yes`, as records of kind `equipment`.
 pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "equipment", queries: [LIST_SQL], list);
 
 /// Saves a bookable thing from `id` (empty adds one), `tag`, `name`, `kind`, `place`, `holder_job_id` and `status` (`in_service`, the default, or `out_of_service`) lines; answers its id.
 pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [JOB, ADD, SAVE_SQL], save);
+
+/// Retires the thing with the body's id: no list shows it unless asked for the retired ones.
+pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings, queries: [RETIRE_SQL], retire);
+
+/// Restores the retired thing with the body's id.
+pub const RESTORE: Declaration = openworks_core::write!("restore", needs: Settings, queries: [RESTORE_SQL], restore);
 
 /// Books a thing from `equipment_id`, `job_id`, `task_id` (empty books the whole job), `starts_on` and `ends_on` lines, even over another live booking of it, which the timeline marks as a clash; answers the booking's id.
 pub const BOOK_THING: Declaration =
@@ -61,8 +68,16 @@ const TAG: usize = 1;
 const KIND: usize = 3;
 const STATUS: usize = 6;
 
-fn list(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
-    records(tx.run(LIST_SQL, &[org(who)])?, &FIELDS)
+fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+    records(tx.run(LIST_SQL, &[org(who), retired(body)?])?, &FIELDS)
+}
+
+fn retire(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    stamp(call, tx, RETIRE_SQL)
+}
+
+fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    unstamp(call, tx, RESTORE_SQL)
 }
 
 fn needs(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
@@ -273,6 +288,8 @@ pub(crate) fn mount() -> Mount {
     Mount::new("/equipment", "equipment")
         .operation(&LIST, Reach::Org)
         .operation(&SAVE, Reach::Org)
+        .operation(&RETIRE, Reach::Org)
+        .operation(&RESTORE, Reach::Org)
         .operation(&BOOK_THING, Reach::Org)
         .operation(&FILL_NEED, Reach::Org)
         .operation(&CANCEL, Reach::Org)

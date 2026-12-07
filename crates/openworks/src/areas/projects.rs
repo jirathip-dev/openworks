@@ -2,11 +2,12 @@ use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Row, Sco
 use openworks_db::events::SINCE;
 use openworks_db::project_members::{ADD as ADD_MEMBER, CLEAR, LIST as MEMBERS_SQL};
 use openworks_db::projects::{
-    ADD, ARCHIVE as ARCHIVE_SQL, GET as GET_SQL, LINK as LINK_SQL, LIST as LIST_SQL, MOVE, SAVE as SAVE_SQL,
+    ADD, ARCHIVE as ARCHIVE_SQL, DELETE as DELETE_SQL, GET as GET_SQL, LINK as LINK_SQL, LIST as LIST_SQL, MOVE,
+    REPORTED, RESTORE as RESTORE_SQL, SAVE as SAVE_SQL,
 };
 use openworks_db::{clients, jobs, lost_reasons, members, orgs, project_roles, series, sites, stages};
 
-use crate::clients::{changed, lines, named, optional, org};
+use crate::clients::{changed, lines, named, optional, org, stamp, unstamp};
 use crate::router::json;
 use crate::tasks::count;
 
@@ -63,6 +64,18 @@ pub const MEMBERS_SAVE: Declaration = openworks_core::write!(
 /// Archives the project with the body's id.
 pub const ARCHIVE: Declaration =
     openworks_core::write!("archive", needs: Write, queries: [GET_SQL, ARCHIVE_SQL], archive).by_hand();
+
+/// Deletes the project with the body's id and its jobs, unless one of them has a report: no read finds them until restored.
+pub const DELETE: Declaration = openworks_core::write!(
+    "delete",
+    needs: Settings,
+    queries: [REPORTED, DELETE_SQL, jobs::DELETE_OF],
+    delete,
+);
+
+/// Restores the deleted project with the body's id and the jobs deleted with it.
+pub const RESTORE: Declaration =
+    openworks_core::write!("restore", needs: Settings, queries: [jobs::RESTORE_OF, RESTORE_SQL], restore);
 
 const FIELDS: [&str; 14] = [
     "name",
@@ -287,6 +300,27 @@ fn archive(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     changed(tx.run(ARCHIVE_SQL, &[org(call.who), text(id), Value::Int(call.at)])?)
 }
 
+fn delete(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    unreported(call, tx, REPORTED, "project")?;
+    let deleted = stamp(call, tx, DELETE_SQL)?;
+    tx.run(jobs::DELETE_OF, &[org(call.who), text(&deleted)])?;
+    Ok(deleted)
+}
+
+fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    tx.run(jobs::RESTORE_OF, &[org(call.who), text(call.body.trim())])?;
+    unstamp(call, tx, RESTORE_SQL)
+}
+
+pub(crate) fn unreported(call: &Call, tx: &mut dyn Tx, sql: &'static str, kind: &str) -> Result<(), Fail> {
+    let id = call.body.trim();
+    if tx.run(sql, &[org(call.who), text(id)])?.is_empty() {
+        Ok(())
+    } else {
+        Err(Fail::Invalid(format!("{kind} {id} has a report and cannot be deleted")))
+    }
+}
+
 pub(crate) fn project(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
     first(tx.run(GET_SQL, &[org(who), text(id), reaching(who, word)])?)
 }
@@ -377,4 +411,6 @@ pub(crate) fn mount() -> Mount {
         .operation(&MEMBERS, Reach::Org)
         .operation(&MEMBERS_SAVE, Reach::Org)
         .operation(&ARCHIVE, Reach::Org)
+        .operation(&DELETE, Reach::Org)
+        .operation(&RESTORE, Reach::Org)
 }

@@ -11,6 +11,8 @@ create table if not exists works.equipment (
     unique (org_id, tag),
     foreign key (org_id, holder_job_id) references works.jobs (org_id, job_id)
 );
+alter table works.equipment add column if not exists retired_at bigint;
+
 create table if not exists works.equipment_bookings (
     org_id text not null references works.orgs (org_id),
     booking_id text not null,

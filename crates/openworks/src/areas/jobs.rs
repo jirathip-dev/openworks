@@ -2,11 +2,14 @@ use openworks_core::{
     Call, Date, Declaration, Fail, JobStatus, JobStep, Mount, Reach, Record, Row, StageKind, Tx, Value, Who, Window,
     Word, WorkDays,
 };
-use openworks_db::jobs::{GET as GET_SQL, LIST as LIST_SQL, MOVE, PLAN, SAVE as SAVE_SQL};
+use openworks_db::jobs::{
+    DELETE as DELETE_SQL, GET as GET_SQL, LIST as LIST_SQL, MOVE, PLAN, REPORTED, RESTORE as RESTORE_SQL,
+    SAVE as SAVE_SQL,
+};
 use openworks_db::{orgs, projects, series, stages};
 
-use crate::clients::{changed, lines, org};
-use crate::projects::{first, plain, project, reaching, record, records, reopened, text};
+use crate::clients::{changed, lines, org, stamp, unstamp};
+use crate::projects::{first, plain, project, reaching, record, records, reopened, text, unreported};
 use crate::{Period, Series};
 
 const NUMBERS: Series = Series {
@@ -46,6 +49,13 @@ pub const REOPEN: Declaration = openworks_core::write!(
 /// Cancels the open job with the body's id.
 pub const CANCEL: Declaration =
     openworks_core::write!("cancel", needs: Write, queries: [GET_SQL, MOVE], cancel).by_hand();
+
+/// Deletes the job with the body's id unless it has a report: no read finds it until restored.
+pub const DELETE: Declaration =
+    openworks_core::write!("delete", needs: Settings, queries: [REPORTED, DELETE_SQL], delete);
+
+/// Restores the deleted job with the body's id unless its project is deleted.
+pub const RESTORE: Declaration = openworks_core::write!("restore", needs: Settings, queries: [RESTORE_SQL], restore);
 
 pub(crate) const FIELDS: [&str; 12] = [
     "project_id",
@@ -157,6 +167,15 @@ fn cancel(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let row = job(call.who, tx, call.body.trim(), Word::Write)?;
     let to = step(&row, JobStep::Cancel)?;
     mark(call, tx, &row, to, Value::Null, Value::Null)
+}
+
+fn delete(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    unreported(call, tx, REPORTED, "job")?;
+    stamp(call, tx, DELETE_SQL)
+}
+
+fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    unstamp(call, tx, RESTORE_SQL)
 }
 
 pub(crate) fn follow(call: &Call, tx: &mut dyn Tx, project: &str, from: StageKind, to: StageKind) -> Result<(), Fail> {
@@ -273,4 +292,6 @@ pub(crate) fn mount() -> Mount {
         .operation(&FINISH, Reach::Org)
         .operation(&REOPEN, Reach::Org)
         .operation(&CANCEL, Reach::Org)
+        .operation(&DELETE, Reach::Org)
+        .operation(&RESTORE, Reach::Org)
 }

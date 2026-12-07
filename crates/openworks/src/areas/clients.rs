@@ -1,11 +1,12 @@
 use openworks_core::{Call, Declaration, Fail, Id, Mount, Reach, Record, Row, Tx, Value, Who};
 use openworks_db::clients::{
-    ADD, DEACTIVATE as DEACTIVATE_SQL, GET as GET_SQL, LIST as LIST_SQL, SAVE as SAVE_SQL, SYNC as SYNC_SQL,
+    ADD, GET as GET_SQL, LIST as LIST_SQL, RESTORE as RESTORE_SQL, RETIRE as RETIRE_SQL, SAVE as SAVE_SQL,
+    SYNC as SYNC_SQL,
 };
 
 use crate::{Host, Openworks};
 
-/// Lists the org's clients as records of kind `clients`.
+/// Lists the org's clients, the retired ones when the body is `yes`, as records of kind `clients`.
 pub const LIST: Declaration = openworks_core::list!("list", needs: Read, record: "clients", queries: [LIST_SQL], list);
 
 /// Reads the client with the body's id, as a page of one record of kind `clients`.
@@ -14,15 +15,18 @@ pub const GET: Declaration = openworks_core::list!("get", needs: Read, record: "
 /// Saves a client from a body of `id`, `name` and `host_ref` lines; an empty id adds one; answers its id.
 pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [ADD, SAVE_SQL], save);
 
-/// Deactivates the client with the body's id.
-pub const DEACTIVATE: Declaration =
-    openworks_core::write!("deactivate", needs: Write, queries: [DEACTIVATE_SQL], deactivate);
+/// Retires the client with the body's id: no list shows it unless asked for the retired ones.
+pub const RETIRE: Declaration = openworks_core::write!("retire", needs: Settings, queries: [RETIRE_SQL], retire);
+
+/// Restores the retired client with the body's id.
+pub const RESTORE: Declaration = openworks_core::write!("restore", needs: Settings, queries: [RESTORE_SQL], restore);
 
 /// Adds or renames the client a host knows by reference, from a body of `host_ref` and `name` lines; answers its id.
 pub const SYNC: Declaration = openworks_core::write!("sync", needs: Write, queries: [SYNC_SQL], sync);
 
-fn list(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
-    tx.run(LIST_SQL, &[org(who)])?.into_iter().map(record).collect()
+fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
+    let rows = tx.run(LIST_SQL, &[org(who), retired(body)?])?;
+    rows.into_iter().map(record).collect()
 }
 
 fn get(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -41,9 +45,12 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     changed(tx.run(SAVE_SQL, &[org(call.who), Value::Text(id.to_owned()), name, host_ref])?)
 }
 
-fn deactivate(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let id = Value::Text(call.body.trim().to_owned());
-    changed(tx.run(DEACTIVATE_SQL, &[org(call.who), id, Value::Int(call.at)])?)
+fn retire(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    stamp(call, tx, RETIRE_SQL)
+}
+
+fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    unstamp(call, tx, RESTORE_SQL)
 }
 
 fn sync(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -115,6 +122,26 @@ pub(crate) fn changed(rows: Vec<Row>) -> Result<String, Fail> {
     }
 }
 
+pub(crate) fn retired(body: &str) -> Result<Value, Fail> {
+    match body.trim() {
+        "" | "no" => Ok(Value::Int(0)),
+        "yes" => Ok(Value::Int(1)),
+        _ => Err(Fail::Invalid("retired is yes or no".to_owned())),
+    }
+}
+
+pub(crate) fn stamp(call: &Call, tx: &mut dyn Tx, sql: &'static str) -> Result<String, Fail> {
+    changed(tx.run(sql, &[org(call.who), text(call.body), Value::Int(call.at)])?)
+}
+
+pub(crate) fn unstamp(call: &Call, tx: &mut dyn Tx, sql: &'static str) -> Result<String, Fail> {
+    changed(tx.run(sql, &[org(call.who), text(call.body)])?)
+}
+
+fn text(body: &str) -> Value {
+    Value::Text(body.trim().to_owned())
+}
+
 pub(crate) fn org(who: &Who) -> Value {
     Value::Text(who.org.0.clone())
 }
@@ -124,7 +151,8 @@ pub(crate) fn mount() -> Mount {
         .operation(&LIST, Reach::Org)
         .operation(&GET, Reach::Org)
         .operation(&SAVE, Reach::Org)
-        .operation(&DEACTIVATE, Reach::Org)
+        .operation(&RETIRE, Reach::Org)
+        .operation(&RESTORE, Reach::Org)
         .operation(&SYNC, Reach::Org)
 }
 

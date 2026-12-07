@@ -20,8 +20,7 @@ const DEMO_REQUESTS: u32 = 120;
 
 const DEMO_WINDOW_MS: i64 = 60_000;
 
-const MEMBER: &str =
-    "select role from works.members where org_id = $1 and (person_id = $2 or (person_id is null and email = $3))";
+const MEMBER: &str = "select role from works.members where org_id = $1 and retired_at is null and (person_id = $2 or (person_id is null and email = $3))";
 
 const ORG: &str = "insert into works.orgs (org_id, name, created_at) values ($1, $2, $3)";
 
