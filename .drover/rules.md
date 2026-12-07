@@ -4,5 +4,6 @@
 - don't name a trade in the core, the database crate or a migration (enforced by: gatekeeper core/arch trade-word bans)
 - don't make a crate depend on a pack: the suite passes with no pack installed (enforced by: gatekeeper core/arch `openworks_pack` ban)
 - don't break the layers core <- db <- app <- server, packs over core only (enforced by: gatekeeper core/arch layers)
+- don't draw UI outside Blocks: design with what Blocks has; only a real Blocks bug is a blocks issue (enforced by: gatekeeper core/arch web bans)
 - don't add a dependency without its reason in .gatekeeper/deps.toml (enforced by: gatekeeper core/deps)
 - don't stress the shared host from a lane: no `yes`, `stress` or busy loops, no N parallel copies (enforced by: hook HOST_STRESS)

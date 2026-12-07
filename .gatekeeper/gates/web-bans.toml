@@ -1,0 +1,5 @@
+about = "the web bans in .drover/arch.toml: each banned stylesheet, style, DOM or UI-library pattern in web fails core/arch; web/src as it is and docs/design pass"
+fix = "run the gate's command and fix the ban in .drover/arch.toml that the failing case names"
+budget_secs = 60
+run = "python3 .gatekeeper/web_bans_test.py"
+leg = "surface"

@@ -163,6 +163,103 @@ comments = true
 ignore_case = true
 
 [[ban]]
+pattern = ''
+paths = ["web/src/**/*.css", "packs/*/web/**/*.css"]
+reason = "no stylesheet: openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = 'style='
+paths = ["web/src/**", "packs/*/web/**"]
+reason = "openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = '.style.'
+paths = ["web/src/**", "packs/*/web/**"]
+reason = "openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = 'innerHTML'
+paths = ["web/src/**", "packs/*/web/**"]
+reason = "openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = 'className'
+paths = ["web/src/**", "packs/*/web/**"]
+reason = "openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = 'document.createElement'
+paths = ["web/src/**", "packs/*/web/**"]
+except = ["web/src/mount.ts"]
+reason = "openworks draws every screen with Blocks: design with what Blocks has, never hand-rolled UI"
+comments = true
+
+[[ban]]
+pattern = '"react'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"preact'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"vue'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"svelte'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"lit"'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"solid-js'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"@angular/'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"jquery'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"@mui/'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
+pattern = '"tailwindcss'
+paths = ["web/src/**", "packs/*/web/**", "packs/*/web/package.json", "web/package.json"]
+reason = "no UI library but @jirathip-dev/blocks: design with what Blocks has"
+comments = true
+
+[[ban]]
 pattern = "plumb"
 paths = ["crates/openworks-core/**", "crates/openworks-db/**", "migrations/**"]
 reason = "the core names no trade: a trade is a pack's words, never the core's"
