@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { crew, openworks, type Crews, type Openworks } from "../src/index.ts";
+import { openworks, type Openworks } from "../src/index.ts";
+import type { Crews } from "../src/screens/crew.ts";
 
 const fixture = (state: string) => JSON.parse(readFileSync(new URL(`../../docs/design/default-screens/screens/crew.${state}.json`, import.meta.url), "utf8"));
 const drawn = async (o: Openworks) => {
@@ -42,12 +43,12 @@ test("a host's crews, equipment and people draw the approved filled screen, the 
   const want = fixture("filled");
   const slot = want.blocks.find((b: Block) => b.id === "people").blocks.find((b: Block) => b.id === "pack-crew");
   delete slot.footer;
-  const got = await drawn({ shell: () => ({ org: "Northgate Works", waiting: 3 }), screens: { crew: crew(() => filled) }, slots: { "pack-crew": [{ pack: "Example pack", blocks: slot.blocks }] } });
+  const got = await drawn({ shell: () => ({ org: "Northgate Works", waiting: 3 }), read: { crew: () => filled }, slots: { "pack-crew": [{ pack: "Example pack", blocks: slot.blocks }] } });
   assert.deepEqual(got, want);
 });
 
 test("with no pack installed the filled screen has no pack slot", async () => {
-  const got = await drawn({ screens: { crew: crew(() => filled) } });
+  const got = await drawn({ read: { crew: () => filled } });
   const people = got.blocks?.find((b) => b.id === "people");
   assert.deepEqual(people?.type === "section" && people.blocks?.map((b) => b.id), ["people-rows", "invite"]);
 });

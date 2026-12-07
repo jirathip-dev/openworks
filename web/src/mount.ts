@@ -1,99 +1,68 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local } from "@jirathip-dev/blocks/shell";
-import { report, type DailyReport } from "./report.ts";
-import { approvals, kinds, type Approvals } from "./approvals.ts";
-import { orders, which, type Orders } from "./orders.ts";
-import { asked, picked, planner, type Planning } from "./planner.ts";
-import { destinations, filler, frame, type Destination, type Screen, type Shell, type Slots } from "./shell.ts";
-import { projects, type Projects } from "./projects.ts";
+import type { At, Drawn, Entry } from "./screen.ts";
+import * as screens from "./screens.ts";
+import { destinations, filler, frame, type Destination, type Page, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
-import { crew, type Crews } from "./crew.ts";
-import { quiet, today, type Today } from "./today.ts";
 
-export type Data = {
-  today?: () => Today | Promise<Today>;
-  orders?: (picked: string | null) => Orders | Promise<Orders>;
-  approvals?: () => Approvals | Promise<Approvals>;
-};
+type Screens = typeof screens;
+
+type DataOf<K extends keyof Screens> = Screens[K]["screen"] extends Entry<infer Data> ? Data : never;
+
+export type Reads = { [K in keyof Screens]?: (at: At) => DataOf<K> | Promise<DataOf<K>> };
 
 export type Openworks = {
   shell?: () => Shell | Promise<Shell>;
   screens?: Partial<Record<Destination, Screen>>;
   slots?: Slots;
-  report?: () => DailyReport | Promise<DailyReport>;
-  data?: Data;
+  read?: Reads;
   act?: (a: Action, path: string) => Answer | Promise<Answer>;
-  read?: { projects?: (picked: string | null) => Projects | Promise<Projects>; crew?: () => Crews | Promise<Crews>; planner?: Planning };
 };
 
 export type Mount = Openworks & { root: HTMLElement };
 
-type Place = { at: Destination; path: string; picked: string | null; which: string | null };
+type Named = keyof Screens extends Destination ? true : never;
 
-const place = (path: string): Place => {
+const named: Named = true;
+
+const entries: { [K in keyof Screens]: { screen: Entry<DataOf<K>> } } = screens;
+
+const built = (at: Destination): at is keyof Screens => named && Object.hasOwn(entries, at);
+
+const place = (path: string): At => {
   const url = new URL(path.replace(/^#/, "/"), "o:/");
-  const [at, picked = null] = url.pathname.split("/").filter(Boolean);
-  return { at: destinations.find((d) => d.id === at)?.id ?? "today", path: url.pathname, picked, which: url.searchParams.get("which") };
+  const [head, ...rest] = url.pathname.split("/").filter(Boolean);
+  const at = destinations.find((d) => d.id === head)?.id ?? "today";
+  return { at, path: url.pathname, rest, picked: rest[0] ?? null, which: url.searchParams.get("which") };
 };
 
-const one = <T extends string>(options: readonly T[], value: string | null, or: T): T => options.find((o) => o === value) ?? or;
-
-const own: readonly Destination[] = ["today", "orders", "approvals"];
-
-const blank: Screen = () => ({ blocks: [] });
-
-const plans = (o: Openworks, p: Place): Planning | undefined => (p.at === "planner" && !o.screens?.planner ? o.read?.planner : undefined);
-
-const rest = (p: Place) => asked(p.path.split("/").filter(Boolean).slice(1));
-
-const steer = async (plan: Planning, a: Action, p: Place): Promise<Answer | undefined> => {
-  const values = a.values ?? {};
-  if (a.action === "new-job") return { open: "/planner/new" };
-  if (a.action === "view") {
-    const view = [values["view"]].flat()[0];
-    if (view === "timeline") return { open: "/planner" };
-    if (view === "month" || view === "table") return { open: `/planner/${view}` };
-    return {};
-  }
-  if (a.action === "pick-day") {
-    const ask = rest(p);
-    const from = ask.view === "month" && ask.day ? ask.day : (await plan({ view: "month" })).from;
-    const day = picked(from, String(values["row"]), String(values["column"]));
-    return day ? { open: `/planner/month/${day}` } : {};
-  }
-  return undefined;
+const reader = <K extends keyof Screens>(o: Openworks, k: K, at: At): (() => Promise<DataOf<K>>) | undefined => {
+  const read = o.read?.[k];
+  return read && (async () => read(at));
 };
 
-const builtIn = (o: Openworks, shell: Shell, p: Place): Partial<Record<Destination, Screen>> => ({
-  today: async (fill) => today((await o.data?.today?.()) ?? quiet, shell.org === null, fill),
-  orders: async (fill) => orders((await o.data?.orders?.(p.picked)) ?? { orders: [], picked: null }, one(which, p.which, "open"), fill),
-  approvals: async () => approvals((await o.data?.approvals?.()) ?? { waiting: [], decided: [] }, one(kinds, p.which, "all")),
-  projects: projects(o.read?.projects),
-  ...(o.report ? { reports: report(o.report) } : {}),
-  crew: crew(o.read?.crew),
-  planner: async (fill) => {
-    const ask = rest(p);
-    const plan = plans(o, p);
-    return plan ? planner(ask, await plan(ask), fill) : { blocks: [] };
-  },
-});
+const paged = async <K extends keyof Screens>(o: Openworks, k: K, at: Drawn): Promise<Page> => {
+  const { screen } = entries[k];
+  return screen.page((await reader(o, k, at)?.()) ?? screen.none, at);
+};
+
+const page = async (o: Openworks, at: Drawn): Promise<Page> => (built(at.at) ? paged(o, at.at, at) : { blocks: [] });
+
+const answer = <K extends keyof Screens>(o: Openworks, k: K, a: Action, at: At) => entries[k].screen.act?.(a, at, reader(o, k, at));
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
-    const p = place(path);
+    const at = place(path);
     const shell = (await o.shell?.()) ?? { org: null, waiting: 0 };
-    const page = await (o.screens?.[p.at] ?? builtIn(o, shell, p)[p.at] ?? blank)(filler(o.slots ?? {}), p.picked);
-    return frame(p.at, shell, page);
+    const fill = filler(o.slots ?? {});
+    const own = o.screens?.[at.at];
+    const drawn = own ? await own(fill, at.picked) : await page(o, { ...at, shell, fill });
+    return frame(at.at, shell, drawn);
   },
   act: async (a, path) => {
-    const p = place(path);
-    const plan = plans(o, p);
-    const steered = plan ? await steer(plan, a, p) : undefined;
-    if (steered) return steered;
-    if (o.screens?.[p.at] || !own.includes(p.at)) return o.act?.(a, path) ?? {};
-    if (a.action === "which") return { open: `${p.path}?which=${String([a.values?.["which"]].flat()[0])}` };
-    if (a.action === "open-setup") return { open: "/setup" };
-    return o.act?.(a, path) ?? {};
+    const at = place(path);
+    const mine = o.screens?.[at.at] || !built(at.at) ? undefined : await answer(o, at.at, a, at);
+    return mine ?? (await o.act?.(a, path)) ?? {};
   },
 });
 

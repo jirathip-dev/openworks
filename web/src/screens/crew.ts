@@ -1,5 +1,6 @@
 import type { Block } from "@jirathip-dev/blocks";
-import type { Screen } from "./shell.ts";
+import type { Entry } from "../screen.ts";
+import type { Fill, Page } from "../shell.ts";
 
 export type Team = { id: string; name: string; lead: string; people: number; where: string; out: boolean };
 
@@ -37,47 +38,47 @@ const thing = (t: Thing) => ({
 
 const person = (p: Person) => ({ type: "row" as const, id: p.id, title: p.name, subtitle: p.team ? `${p.role} · ${p.team}` : p.role });
 
-const none: Crews = { teams: [], things: [], people: [] };
+export const crew = ({ teams, things, people }: Crews, fill: Fill): Page => {
+  const blocks: Block[] = [
+    {
+      type: "section",
+      id: "crews",
+      header: "Crews",
+      blocks: [
+        { type: "list", id: "crew-rows", rows: teams.map(team) },
+        ...(teams.length
+          ? []
+          : [
+              { type: "text", id: "crews-none", markdown: "No crews yet. A crew is the people who go out together." } as const,
+              { type: "button", id: "new-crew", label: "New crew", action: "new-crew", style: "primary" } as const,
+            ]),
+      ],
+    },
+    {
+      type: "table",
+      id: "equipment",
+      title: "Equipment",
+      columns: [...columns],
+      rows: things.map(thing),
+      ...(things.length ? { filter: true } : { empty: "No equipment yet. Add what you book onto jobs." }),
+    },
+    {
+      type: "section",
+      id: "people",
+      header: "People",
+      blocks: [
+        { type: "list", id: "people-rows", rows: people.map(person) },
+        ...(people.length ? [] : [{ type: "text", id: "people-none", markdown: "No one is invited yet." } as const]),
+        { type: "button", id: "invite", label: "Invite people", action: "invite" },
+        ...fill("pack-crew"),
+      ],
+      side: true,
+    },
+  ];
+  return { actions: [{ action: "import", label: "Import" }], blocks };
+};
 
-export const crew =
-  (load: () => Crews | Promise<Crews> = () => none): Screen =>
-  async (fill) => {
-    const { teams, things, people } = await load();
-    const blocks: Block[] = [
-      {
-        type: "section",
-        id: "crews",
-        header: "Crews",
-        blocks: [
-          { type: "list", id: "crew-rows", rows: teams.map(team) },
-          ...(teams.length
-            ? []
-            : [
-                { type: "text", id: "crews-none", markdown: "No crews yet. A crew is the people who go out together." } as const,
-                { type: "button", id: "new-crew", label: "New crew", action: "new-crew", style: "primary" } as const,
-              ]),
-        ],
-      },
-      {
-        type: "table",
-        id: "equipment",
-        title: "Equipment",
-        columns: [...columns],
-        rows: things.map(thing),
-        ...(things.length ? { filter: true } : { empty: "No equipment yet. Add what you book onto jobs." }),
-      },
-      {
-        type: "section",
-        id: "people",
-        header: "People",
-        blocks: [
-          { type: "list", id: "people-rows", rows: people.map(person) },
-          ...(people.length ? [] : [{ type: "text", id: "people-none", markdown: "No one is invited yet." } as const]),
-          { type: "button", id: "invite", label: "Invite people", action: "invite" },
-          ...fill("pack-crew"),
-        ],
-        side: true,
-      },
-    ];
-    return { actions: [{ action: "import", label: "Import" }], blocks };
-  };
+export const screen: Entry<Crews> = {
+  none: { teams: [], things: [], people: [] },
+  page: (c, at) => crew(c, at.fill),
+};

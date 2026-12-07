@@ -1,5 +1,6 @@
 import type { Block, Column, Label, TableRow } from "@jirathip-dev/blocks";
-import { chips, type Fill, type Page } from "./shell.ts";
+import { filtered, one, type Entry } from "../screen.ts";
+import { chips, type Fill, type Page } from "../shell.ts";
 
 export type OrderStatus = "draft" | "issued" | "to approve" | "accepted" | "done";
 
@@ -89,4 +90,10 @@ export const orders = (o: Orders, at: Which, fill: Fill): Page => {
       },
     ],
   };
+};
+
+export const screen: Entry<Orders> = {
+  none: { orders: [], picked: null },
+  page: (o, at) => orders(o, one(which, at.which, "open"), at.fill),
+  act: filtered,
 };

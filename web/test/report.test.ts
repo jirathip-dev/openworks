@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { openworks, type DailyReport, type Openworks } from "../src/index.ts";
+import { openworks, type Openworks } from "../src/index.ts";
+import type { DailyReport } from "../src/screens/reports.ts";
 
 const design = new URL("../../docs/design/default-screens/screens/", import.meta.url);
 const fixture = (state: string) => JSON.parse(readFileSync(new URL(`report.${state}.json`, design), "utf8"));
@@ -46,23 +47,23 @@ const unslotted = (b: Block) => {
 };
 
 test("a new day's report draws the approved empty design", async () => {
-  assert.deepEqual(await drawn({ report: () => empty }), fixture("empty"));
+  assert.deepEqual(await drawn({ read: { reports: () => empty } }), fixture("empty"));
 });
 
 test("a written report with a pack's end-of-day fields draws the approved filled design", async () => {
   const want = fixture("filled");
   const pack = want.blocks.find((b: Block) => b.id === "pack-report");
-  const got = await drawn({ shell: () => ({ org: "Northgate Works", waiting: 3 }), report: async () => filled, slots: { "pack-report": [{ pack: "Example pack", blocks: pack.blocks }] } });
+  const got = await drawn({ shell: () => ({ org: "Northgate Works", waiting: 3 }), read: { reports: async () => filled }, slots: { "pack-report": [{ pack: "Example pack", blocks: pack.blocks }] } });
   assert.deepEqual(got, { ...want, blocks: want.blocks.map(unslotted) });
 });
 
 test("with no pack installed the report has no pack section", async () => {
-  const got = await drawn({ report: () => filled });
+  const got = await drawn({ read: { reports: () => filled } });
   assert.equal(got.blocks?.some((b) => b.id === "pack-report"), false);
   assert.equal(got.blocks?.at(-1)?.id, "earlier");
 });
 
 test("a host's own report screen wins over the default", async () => {
-  const got = await drawn({ report: () => filled, screens: { reports: () => ({ blocks: [] }) } });
+  const got = await drawn({ read: { reports: () => filled }, screens: { reports: () => ({ blocks: [] }) } });
   assert.deepEqual(got.blocks?.map((b) => b.id), ["nav"]);
 });

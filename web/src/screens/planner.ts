@@ -1,5 +1,6 @@
-import type { Block, Tone } from "@jirathip-dev/blocks";
-import type { Fill, Page } from "./shell.ts";
+import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
+import type { Entry } from "../screen.ts";
+import type { Fill, Page } from "../shell.ts";
 
 export type Day = string;
 
@@ -18,8 +19,6 @@ export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equi
 export type Plan = { from: Day; to: Day; off: Day[]; crews: Crew[]; sites: string[]; jobs: Job[]; open?: Opened };
 
 export type Ask = { view: "timeline"; panel?: "new" | { job: string } } | { view: "month"; day?: Day } | { view: "table" };
-
-export type Planning = (ask: Ask) => Plan | Promise<Plan>;
 
 const DAY = 86_400_000;
 const at = (d: Day) => Date.parse(`${d}T00:00:00Z`);
@@ -333,4 +332,27 @@ export const planner = (ask: Ask, p: Plan, fill: Fill): Page => {
   if (ask.panel === "new") return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), form(p)] };
   if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open)] };
   return { actions, blocks: [chips("timeline"), figures(p), timeline(p)] };
+};
+
+const steer = async (a: Action, ask: Ask, read: () => Promise<Plan | null>): Promise<Answer | undefined> => {
+  const values = a.values ?? {};
+  if (a.action === "new-job") return { open: "/planner/new" };
+  if (a.action === "view") {
+    const view = [values["view"]].flat()[0];
+    if (view === "timeline") return { open: "/planner" };
+    if (view === "month" || view === "table") return { open: `/planner/${view}` };
+    return {};
+  }
+  if (a.action === "pick-day") {
+    const from = ask.view === "month" && ask.day ? ask.day : (await read())?.from;
+    const day = from && picked(from, String(values["row"]), String(values["column"]));
+    return day ? { open: `/planner/month/${day}` } : {};
+  }
+  return undefined;
+};
+
+export const screen: Entry<Plan | null> = {
+  none: null,
+  page: (p, at) => (p ? planner(asked(at.rest), p, at.fill) : { blocks: [] }),
+  act: (a, at, read) => (read ? steer(a, asked(at.rest), read) : undefined),
 };

@@ -1,5 +1,6 @@
 import type { Block } from "@jirathip-dev/blocks";
-import { chips, listed, type Page } from "./shell.ts";
+import { filtered, one, type Entry } from "../screen.ts";
+import { chips, listed, type Page } from "../shell.ts";
 
 export type Waiting = { id: string; kind: "report" | "order"; title: string; subtitle: string; facts: [string, string][] };
 
@@ -42,4 +43,10 @@ export const approvals = (a: Approvals, at: Kinds): Page => {
       listed("decided", "Decided", a.decided.map(decided), "Nothing decided yet.", true),
     ],
   };
+};
+
+export const screen: Entry<Approvals> = {
+  none: { waiting: [], decided: [] },
+  page: (a, at) => approvals(a, one(kinds, at.which, "all")),
+  act: filtered,
 };

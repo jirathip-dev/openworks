@@ -1,5 +1,6 @@
 import type { Block, Row, Tone } from "@jirathip-dev/blocks";
-import type { Page, Screen } from "./shell.ts";
+import type { Entry } from "../screen.ts";
+import type { Page } from "../shell.ts";
 
 /// Which projects the table lists.
 export type Which = "active" | "planned" | "done" | "all";
@@ -70,10 +71,8 @@ const page = (view: Projects, pack: Block[]): Page => ({
   blocks: [{ type: "chips", id: "which", name: "which", action: "which", options: which, selected: [view.which] }, table(view.projects), sites(view, pack)],
 });
 
-const none: Projects = { which: "active", projects: [] };
-
 /// The default Projects and sites screen: the table, its filter and the picked project's sites, empty with no reader.
-export const projects =
-  (read?: (picked: string | null) => Projects | Promise<Projects>): Screen =>
-  async (fill, picked) =>
-    page(read ? await read(picked) : none, fill("pack-site"));
+export const screen: Entry<Projects> = {
+  none: { which: "active", projects: [] },
+  page: (view, at) => page(view, at.fill("pack-site")),
+};

@@ -1,5 +1,6 @@
 import type { Block, Tile } from "@jirathip-dev/blocks";
-import { listed, type Fill, type Page } from "./shell.ts";
+import type { Entry } from "../screen.ts";
+import { listed, type Fill, type Page } from "../shell.ts";
 
 export type MyJob = { job: string; title: string; project: string; crew: string; at: string; onSite: boolean };
 
@@ -59,3 +60,9 @@ export const today = (t: Today, fresh: boolean, fill: Fill): Page => ({
     ...(fresh ? [start] : []),
   ],
 });
+
+export const screen: Entry<Today> = {
+  none: quiet,
+  page: (t, at) => today(t, at.shell.org === null, at.fill),
+  act: (a) => (a.action === "open-setup" ? { open: "/setup" } : undefined),
+};

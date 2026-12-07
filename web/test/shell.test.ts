@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { openworks, theme, type Approvals, type Data, type Openworks, type Order, type Today } from "../src/index.ts";
+import { openworks, theme, type Openworks, type Reads } from "../src/index.ts";
+import type { Approvals } from "../src/screens/approvals.ts";
+import type { Order } from "../src/screens/orders.ts";
+import type { Today } from "../src/screens/today.ts";
 
 const design = new URL("../../docs/design/default-screens/", import.meta.url);
 const fixtures = readdirSync(new URL("screens/", design)).map((f) => ({ f, s: JSON.parse(readFileSync(new URL(`screens/${f}`, design), "utf8")) }));
@@ -97,7 +100,7 @@ const designOrders: Order[] = [
   { no: "JO-216", job: "Gatehouse repair", site: "Gatehouse", crew: null, due: "2026-12-08", status: "draft" },
 ];
 const jo211 = { scope: "Fix the frames along the north wall of Bay 4 and leave the bay clear for the next crew.", days: "30 Nov to 4 Dec", equipment: ["Lift L-2", "Van V-1"], issued: "27 Nov", acceptedBy: "Ana Silva" };
-const ordersData: Data["orders"] = (picked) => ({ orders: designOrders, picked: picked === "JO-211" ? { ...accepted, ...jo211 } : null });
+const ordersData: Reads["orders"] = ({ picked }) => ({ orders: designOrders, picked: picked === "JO-211" ? { ...accepted, ...jo211 } : null });
 
 const designApprovals: Approvals = {
   waiting: [
@@ -128,21 +131,21 @@ test("Today, Job orders and Approvals draw the design's empty screens with no da
 });
 
 test("Today draws the design's filled screen from its data and the pack's slot", async () => {
-  const got = await drawn("/today", { shell: () => filled, data: { today: () => designToday }, slots: pack("pack-today", "today.filled.json") });
+  const got = await drawn("/today", { shell: () => filled, read: { today: () => designToday }, slots: pack("pack-today", "today.filled.json") });
   assert.deepEqual(got, unfooted("today.filled.json"));
 });
 
 test("Job orders draw the design's filled screen with the picked order from the path", async () => {
-  const got = await drawn("/orders/JO-211", { shell: () => filled, data: { orders: ordersData }, slots: pack("pack-order", "orders.filled.json") });
+  const got = await drawn("/orders/JO-211", { shell: () => filled, read: { orders: ordersData }, slots: pack("pack-order", "orders.filled.json") });
   assert.deepEqual(got, unfooted("orders.filled.json"));
 });
 
 test("Approvals draw the design's filled screen from what waits and what was decided", async () => {
-  assert.deepEqual(await drawn("/approvals", { shell: () => filled, data: { approvals: () => designApprovals } }), fixture("approvals.filled.json"));
+  assert.deepEqual(await drawn("/approvals", { shell: () => filled, read: { approvals: () => designApprovals } }), fixture("approvals.filled.json"));
 });
 
 test("the chips filter orders by status and approvals by kind", async () => {
-  const o: Openworks = { data: { orders: ordersData, approvals: () => designApprovals } };
+  const o: Openworks = { read: { orders: ordersData, approvals: () => designApprovals } };
   const answer = await openworks(o).act({ action: "which", screen: "orders", values: { which: ["draft"] } }, "/orders");
   assert.deepEqual(answer, { open: "/orders?which=draft" });
   const table = (await drawn(String(answer.open), o)).blocks.find((b) => b.id === "orders");

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { openworks, type Crew, type Job, type Openworks, type Plan } from "../src/index.ts";
+import { openworks, planner, type Openworks } from "../src/index.ts";
+import type { Crew, Job, Plan } from "../src/screens/planner.ts";
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../../docs/design/default-screens/screens/${name}.json`, import.meta.url), "utf8"));
 const empty = { org: null, waiting: 0 };
@@ -109,7 +110,7 @@ const cases: [string, string, typeof empty, Plan][] = [
 for (const [name, path, shell, p] of cases) {
   test(`${path} draws the approved ${name} screen`, async () => {
     const asks: unknown[] = [];
-    const got = await drawn(path, { shell: () => shell, slots, read: { planner: (ask) => (asks.push(ask), p) } });
+    const got = await drawn(path, { shell: () => shell, slots, read: { planner: (at) => (asks.push(planner.asked(at.rest)), p) } });
     assert.deepEqual(got, unfooted(fixture(name)));
     assert.equal(asks.length, 1);
   });
@@ -117,7 +118,7 @@ for (const [name, path, shell, p] of cases) {
 
 test("the planner reads the ask its path names", async () => {
   const asks: unknown[] = [];
-  const o: Openworks = { read: { planner: (ask) => (asks.push(ask), none) } };
+  const o: Openworks = { read: { planner: (at) => (asks.push(planner.asked(at.rest)), none) } };
   for (const path of ["/planner", "/planner/new", "/planner/job/1042", "/planner/month", "/planner/month/2026-12-09", "/planner/table"]) await drawn(path, o);
   assert.deepEqual(asks, [
     { view: "timeline" },

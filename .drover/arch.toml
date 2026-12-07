@@ -4,10 +4,11 @@ frozen = [
     "crates/openworks-db/src/lib.rs",
     "crates/openworks/src/lib.rs",
     "crates/openworks/tests/router.rs",
+    "web/src/index.ts",
 ]
-generated = ["Cargo.lock"]
+generated = ["Cargo.lock", "web/src/screens.ts"]
 generate = "sh ci/gen.sh"
-shared = ["Cargo.toml", ".drover/arch.toml", ".drover/rules.md", "README.md", "crates/*/Cargo.toml", "web/package.json"]
+shared = ["Cargo.toml", ".drover/arch.toml", ".drover/rules.md", "README.md", "crates/*/Cargo.toml", "web/package.json", "web/src/mount.ts"]
 
 [[collect]]
 dir = "migrations"
@@ -28,6 +29,10 @@ glob = "*.rs"
 [[collect]]
 dir = "crates/openworks/src/areas"
 glob = "*.rs"
+
+[[collect]]
+dir = "web/src/screens"
+glob = "*.ts"
 
 [comments]
 policy = "strict"
@@ -352,3 +357,7 @@ max_file_lines = 80
 [[size]]
 paths = ["crates/*/Cargo.toml", "web/package.json"]
 max_file_lines = 40
+
+[[size]]
+paths = ["web/src/mount.ts"]
+max_file_lines = 100

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
-import { openworks, type Openworks, type Projects } from "../src/index.ts";
+import { openworks, type Openworks } from "../src/index.ts";
+import type { Projects } from "../src/screens/projects.ts";
 
 const fixture = (state: string) => JSON.parse(readFileSync(new URL(`../../docs/design/default-screens/screens/projects.${state}.json`, import.meta.url), "utf8"));
 const drawn = async (path: string, o: Openworks) => {
@@ -48,7 +49,7 @@ test("a picked project's line opens its sites, figures and pack fields as in the
   const { section, slots } = packSite();
   want.blocks.find((b: Block) => b.id === "sites").blocks.splice(-1, 1, section);
   const asked: (string | null)[] = [];
-  const read = { projects: (picked: string | null) => (asked.push(picked), filled) };
+  const read: Openworks["read"] = { projects: ({ picked }) => (asked.push(picked), filled) };
   const tapped = want.blocks.find((b: Block) => b.id === "projects").rows[0].tap.open;
   assert.deepEqual(await drawn(tapped, { shell: () => shell, slots, read }), want);
   assert.deepEqual(asked, ["p1"]);
