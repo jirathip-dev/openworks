@@ -1,17 +1,16 @@
 use std::collections::BTreeSet;
-use std::fmt::{self, Write};
 
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
 use openworks_db::deliveries::{
     ADD, ADD_PHOTO, DELIVERED as DELIVERED_SQL, DRIVER, FILE, FIND, GET as GET_SQL, LIST as LIST_SQL,
     NOT_DELIVERED as NOT_DELIVERED_SQL,
 };
-use openworks_db::{jobs, sites};
+use openworks_db::{jobs, orgs, sites};
 
 use crate::clients::{changed, org};
 use crate::jobs::date;
 use crate::projects::{first, plain, records, text};
-use crate::report_print::{Field, Fields, render, shown};
+use crate::report_print::shown;
 
 /// Plans a delivery from `source`, `reference`, `site_id`, `job_id` (one at least), the driver's member email and `day` lines, then one tab-separated `what`, `how many` and `unit` line each; a source's reference is refused twice; answers its id.
 pub const CREATE: Declaration = openworks_core::create!(
@@ -32,7 +31,7 @@ pub const GET: Declaration = openworks_core::list!("get", needs: Read, record: "
 pub const DELIVERED: Declaration = openworks_core::write!(
     "delivered",
     needs: Write,
-    queries: [GET_SQL, FILE, sites::GET, jobs::GET, ADD_PHOTO, openworks_db::attachments::ADD, DELIVERED_SQL],
+    queries: [GET_SQL, FILE, sites::GET, jobs::GET, ADD_PHOTO, orgs::LETTERHEAD, openworks_db::attachments::ADD, DELIVERED_SQL],
     delivered,
 )
 .by_hand();
@@ -45,7 +44,7 @@ pub const NOT_DELIVERED: Declaration = openworks_core::write!(
     not_delivered,
 );
 
-const TEMPLATE: &str = include_str!("../../templates/delivery_proof.txt");
+const TEMPLATE: &str = include_str!("../../templates/delivery_proof.typ");
 
 const FIELDS: [&str; 13] = [
     "source",
@@ -73,8 +72,6 @@ const LINES: usize = 7;
 const STATUS: usize = 8;
 const SITE_NAME: usize = 2;
 const JOB_NUMBER: usize = 2;
-
-const PAGE_LINES: usize = 50;
 
 fn create(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let who = call.who;
@@ -166,14 +163,15 @@ fn delivered(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if photos.is_empty() {
         return Err(Fail::Invalid("delivered needs a photo".to_owned()));
     }
-    let printed = proof(who, tx, &row, receiver, &signed, &photos, call.at)?;
+    let data = proof(who, tx, &row, receiver, &signed, &photos, call.at)?;
+    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data)?;
     let reference = plain(row.get(REFERENCE));
     let pdf = crate::files::store(
         call,
         tx,
         &format!("deliveries/{id}"),
         &format!("{reference}.pdf"),
-        &pdf(&printed).map_err(|_| Fail::Store("the proof PDF did not write".to_owned()))?,
+        &printed,
     )?;
     let params = [
         org(who),
@@ -221,7 +219,7 @@ fn proof(
     signed: &Row,
     photos: &[Row],
     at: i64,
-) -> Result<String, Fail> {
+) -> Result<serde_json::Value, Fail> {
     let site = match row.get(SITE) {
         Some(Value::Text(site)) => shown(first(tx.run(sites::GET, &[org(who), text(site)])?)?.get(SITE_NAME)),
         _ => String::new(),
@@ -230,39 +228,31 @@ fn proof(
         Some(Value::Text(job)) => shown(crate::jobs::job(who, tx, job, Word::Read)?.get(JOB_NUMBER)),
         _ => String::new(),
     };
-    let lines = plain(row.get(LINES))
+    let lines: Vec<serde_json::Value> = plain(row.get(LINES))
         .lines()
         .map(|line| {
-            let mut cells = line.split('\t').map(|cell| Field::Text(cell.trim().to_owned()));
-            ["what", "quantity", "unit"]
-                .into_iter()
-                .map(|name| (name, cells.next().unwrap_or(Field::Text(String::new()))))
-                .collect()
+            let mut cells = line.split('\t').map(str::trim);
+            let mut cell = || cells.next().unwrap_or("");
+            serde_json::json!({"what": cell(), "quantity": cell(), "unit": cell()})
         })
         .collect();
-    let photos = photos
+    let photos: Vec<serde_json::Value> = photos
         .iter()
-        .map(|photo| {
-            vec![
-                ("name", Field::Text(shown(photo.get(1)))),
-                ("size", Field::Text(shown(photo.get(2)))),
-            ]
-        })
+        .map(|photo| serde_json::json!({"name": shown(photo.get(1)), "size": shown(photo.get(2))}))
         .collect();
-    let fields: Fields = vec![
-        ("reference", Field::Text(shown(row.get(REFERENCE)))),
-        ("source", Field::Text(shown(row.get(SOURCE)))),
-        ("site", Field::Text(site)),
-        ("job", Field::Text(job)),
-        ("day", Field::Text(shown(row.get(DAY)))),
-        ("driver", Field::Text(shown(row.get(DRIVER_EMAIL)))),
-        ("lines", Field::List(lines)),
-        ("receiver", Field::Text(receiver.to_owned())),
-        ("time", Field::Text(moment(at))),
-        ("signature", Field::Text(shown(signed.get(1)))),
-        ("photos", Field::List(photos)),
-    ];
-    render(TEMPLATE, &fields)
+    Ok(serde_json::json!({
+        "reference": shown(row.get(REFERENCE)),
+        "source": shown(row.get(SOURCE)),
+        "site": site,
+        "job": job,
+        "day": shown(row.get(DAY)),
+        "driver": shown(row.get(DRIVER_EMAIL)),
+        "lines": lines,
+        "receiver": receiver,
+        "time": moment(at),
+        "signature": shown(signed.get(1)),
+        "photos": photos,
+    }))
 }
 
 fn moment(ms: i64) -> String {
@@ -286,60 +276,6 @@ fn moment(ms: i64) -> String {
         clock / 3600,
         clock % 3600 / 60
     )
-}
-
-fn pdf(printed: &str) -> Result<Vec<u8>, fmt::Error> {
-    let lines: Vec<String> = printed.lines().map(escaped).collect();
-    let pages: Vec<&[String]> = if lines.is_empty() {
-        vec![&[]]
-    } else {
-        lines.chunks(PAGE_LINES).collect()
-    };
-    let kids: Vec<String> = (0..pages.len()).map(|at| format!("{} 0 R", 4 + 2 * at)).collect();
-    let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
-    ];
-    for (at, page) in pages.iter().enumerate() {
-        let mut stream = String::from("BT /F1 11 Tf 14 TL 50 800 Td\n");
-        for line in *page {
-            writeln!(stream, "({line}) Tj T*")?;
-        }
-        stream.push_str("ET");
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
-            5 + 2 * at
-        ));
-        objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
-    }
-    let mut out = String::from("%PDF-1.4\n");
-    let mut offsets = Vec::new();
-    for (at, object) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        write!(out, "{} 0 obj\n{object}\nendobj\n", at + 1)?;
-    }
-    let xref = out.len();
-    write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1)?;
-    for offset in offsets {
-        writeln!(out, "{offset:010} 00000 n ")?;
-    }
-    write!(
-        out,
-        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-        objects.len() + 1
-    )?;
-    Ok(out.into_bytes())
-}
-
-fn escaped(line: &str) -> String {
-    line.chars()
-        .map(|c| match c {
-            '\\' | '(' | ')' => format!("\\{c}"),
-            ' '..='~' => c.to_string(),
-            _ => "?".to_owned(),
-        })
-        .collect()
 }
 
 pub(crate) fn mount() -> Mount {

@@ -21,7 +21,7 @@ pub struct Approval {
     pub signature: bool,
 }
 
-/// A print template a pack brings for one record kind.
+/// A print template a pack brings for one record kind: typst markup that reads the record as `data`, printed to PDF by `pdf`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Print {
     pub key: &'static str,

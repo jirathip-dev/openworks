@@ -5,6 +5,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 only reads a typst bibliography's CSL; our print templates ship in code and load no bibliography (owner q5581, q5589); remove once typst moves past quick-xml 0.38 (#359)" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 only reads a typst bibliography's CSL; our print templates ship in code and load no bibliography (owner q5581, q5589); remove once typst moves past quick-xml 0.38 (#359)" },
+]
 
 [licenses]
 version = 2
@@ -43,6 +47,42 @@ allow = ["BSD-3-Clause"]
 crate = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
 
+[[licenses.exceptions]]
+crate = "ar_archive_writer"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[[licenses.exceptions]]
+crate = "arrayref"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+crate = "kamadak-exif"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+crate = "mutate_once"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+crate = "roman-numerals-rs"
+allow = ["0BSD"]
+
+[[licenses.exceptions]]
+crate = "slotmap"
+allow = ["Zlib"]
+
+[[licenses.exceptions]]
+crate = "tiny-skia"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "tiny-skia-path"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "zlib-rs"
+allow = ["Zlib"]
+
 [licenses.private]
 ignore = true
 
@@ -53,8 +93,14 @@ allow-wildcard-paths = true
 skip = [
     { crate = "base64@0.22", reason = "jsonwebtoken and postgres-protocol lag ureq's 0.23" },
     { crate = "getrandom@0.2", reason = "ring lags postgres-protocol's 0.4" },
-    { crate = "syn@2", reason = "x509-cert's der_derive lags syn 3 (owner q5577)" },
     { crate = "const-oid@0.9", reason = "x509-cert's der lags sha2's 0.10 (owner q5577)" },
+    { crate = "fearless_simd@0.4", reason = "typst's hayro-jpeg2000 lags its 1.x (owner q5581, q5589)" },
+    { crate = "hayro-ccitt@0.3", reason = "typst's hayro-syntax lags its 0.4 (owner q5581, q5589)" },
+    { crate = "miniz_oxide@0.8", reason = "typst's png lags its 0.9 (owner q5581, q5589)" },
+    { crate = "quick-xml@0.38", reason = "typst's citationberg lags plist's 0.42 (owner q5581, q5589)" },
+    { crate = "rand@0.8", reason = "typst's lipsum lags its 0.10 (owner q5581, q5589)" },
+    { crate = "rand_core@0.6", reason = "typst's lipsum lags its 0.10 (owner q5581, q5589)" },
+    { crate = "syn@2", reason = "x509-cert's der_derive (owner q5577) and typst's comemo-macros (owner q5581, q5589) lag syn 3" },
 ]
 deny = [
     { crate = "tokio", wrappers = ["tokio-postgres", "postgres", "tokio-util", "tokio-postgres-rustls", "tokio-rustls"], reason = "transports live in drover and cooee, never here; only inside the sync postgres driver (owner q4219)" },

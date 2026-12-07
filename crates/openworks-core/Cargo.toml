@@ -8,3 +8,7 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+typst = "0.15.1"
+typst-pdf = "0.15.1"

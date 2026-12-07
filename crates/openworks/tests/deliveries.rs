@@ -12,7 +12,7 @@ mod table;
 use memory::{T0, ok, send};
 use openworks::{Openworks, Response};
 use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{attachments, deliveries, jobs, sites};
+use openworks_db::{attachments, deliveries, jobs, orgs, sites};
 use table::{Trail, change, select, text};
 
 const MEMBERS: [&str; 2] = ["drew@o.test", "sam@o.test"];
@@ -22,6 +22,7 @@ struct Store {
     deliveries: Vec<Row>,
     photos: Vec<Row>,
     files: Vec<Row>,
+    letterhead: Option<Row>,
     trail: Trail,
 }
 
@@ -114,6 +115,18 @@ impl Store {
             }
             attachments::ADD => {
                 self.files.push(p.to_vec());
+                Vec::new()
+            }
+            attachments::FIND => select(&self.files, |f| f[..2] == p[..2])
+                .into_iter()
+                .map(|f| vec![f[0].clone()])
+                .collect(),
+            orgs::LETTERHEAD => {
+                let set = self.letterhead.clone().unwrap_or(vec![Value::Null; 3]);
+                vec![[vec![text("First org")], set].concat()]
+            }
+            orgs::SET_LETTERHEAD => {
+                self.letterhead = Some(p[1..].to_vec());
                 Vec::new()
             }
             _ => Vec::new(),
@@ -322,7 +335,9 @@ fn delivered_stores_a_proof_pdf_and_leaves_the_delivery_read_only() {
     assert_eq!(proof[2..4], [text(&format!("deliveries/{id}")), text("PO-7.pdf")]);
 
     let pdf = host.files.0.lock().unwrap()[&format!("o1/{}", plain(&proof[1]))].clone();
-    assert_proof(&String::from_utf8(pdf).unwrap());
+    assert_eq!(pdf, include_bytes!("goldens/delivery_proof.pdf"));
+    assert!(holds(&pdf, "Proof of delivery PO-7"));
+    assert!(holds(&pdf, "First org"));
 
     assert_eq!(
         delivered(&format!("Pat Lee\n{signature}\n{photo}")).body,
@@ -391,31 +406,63 @@ fn not_delivered_needs_a_reason_and_is_read_only_after() {
     assert_eq!(host.store().photos, Vec::<Row>::new());
 }
 
-fn assert_proof(pdf: &str) {
-    assert!(pdf.starts_with("%PDF-1.4\n") && pdf.ends_with("%%EOF\n"), "{pdf}");
-    let xref: usize = pdf
-        .rsplit("startxref\n")
-        .next()
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!(pdf[xref..].starts_with("xref\n0 6\n"), "{pdf}");
-    for line in [
-        "(Proof of delivery PO-7) Tj",
-        "(From books) Tj",
-        "(Site North yard, job ) Tj",
-        "(Planned for 2026-01-05, driver drew@o.test) Tj",
-        "(Gravel: 3 t) Tj",
-        "(Sand bags: 20 bag) Tj",
-        "(Delivered to Pat Lee at 2023-11-14 22:13 UTC) Tj",
-        "(Signature: signature.png) Tj",
-        "(pallet.jpg, 16 bytes) Tj",
-    ] {
-        assert!(pdf.contains(line), "{line} in {pdf}");
-    }
+fn holds(pdf: &[u8], text: &str) -> bool {
+    pdf.windows(text.len()).any(|window| window == text.as_bytes())
+}
+
+const LOGO: &str =
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="navy"/></svg>"#;
+
+#[test]
+fn an_owner_sets_the_letterhead_that_heads_the_proof_instead_of_the_org_name() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let [id, signature, photo] = ready(post);
+    let logo = ok(post("/files/attach", "owner", &format!("letterhead\nlogo.svg\n{LOGO}")));
+    let letterhead = format!("{logo}\nSiam Works Co., Ltd.\n99 Rama IV Road\n\nBangkok 10110");
+
+    assert_eq!(post("/orgs/letterhead", "manager", &letterhead).status, 403);
+    assert_eq!(
+        post("/orgs/letterhead", "owner", "nothing\nSiam Works").body,
+        "invalid: no file nothing"
+    );
+    assert!(
+        post("/orgs/letterhead", "owner", &format!("{signature}\nSiam Works"))
+            .body
+            .starts_with("invalid: the print did not render: ")
+    );
+    assert_eq!(
+        post("/orgs/letterhead", "owner", &format!("{logo}\n\n99 Rama IV Road")).body,
+        "invalid: a letterhead needs the company's name"
+    );
+    assert_eq!(host.store().letterhead, None);
+    assert_eq!(
+        ok(post("/orgs/letterhead", "owner", &letterhead)),
+        "Siam Works Co., Ltd."
+    );
+    assert_eq!(
+        host.store().letterhead,
+        Some(vec![
+            text(&logo),
+            text("Siam Works Co., Ltd."),
+            text("99 Rama IV Road\nBangkok 10110")
+        ])
+    );
+
+    ok(post(
+        "/deliveries/delivered",
+        "drew",
+        &format!("{id}\nPat Lee\n{signature}\n{photo}"),
+    ));
+    let proof = plain(&host.store().files.last().unwrap()[1]);
+    let pdf = host.files.0.lock().unwrap()[&format!("o1/{proof}")].clone();
+    assert!(holds(&pdf, "Siam Works Co., Ltd."));
+    assert!(!holds(&pdf, "First org"));
+    assert_ne!(pdf, include_bytes!("goldens/delivery_proof.pdf"));
+
+    ok(post("/orgs/letterhead", "owner", ""));
+    assert_eq!(host.store().letterhead, Some(vec![Value::Null; 3]));
 }
 
 fn carried(name: &str, ids: &[String]) -> Vec<String> {

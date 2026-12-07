@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 
 use openworks::{Caller, Files, Host, Openworks, Request, Response, Via};
-use openworks_core::{Approval, Fail, Id, Row, Tx, Value};
+use openworks_core::{Approval, Fail, Id, Letterhead, Row, Tx, Value, pdf};
 use openworks_pack_example::{CHANGES, HANDOVER, LONGEST, pack};
 
 #[derive(Default)]
@@ -189,4 +189,24 @@ fn the_pack_hook_refuses_an_oversized_change_and_nothing_is_kept() {
 
     assert_eq!(call(&openworks, "/orgs/rename", "New name").status, 200);
     assert_eq!(host.count(openworks_db::EVENT), 1);
+}
+
+#[test]
+fn the_pack_print_renders_its_record_to_a_pdf_under_the_letterhead() {
+    let summary = pack()
+        .prints
+        .into_iter()
+        .find(|print| print.key == "example.summary")
+        .unwrap();
+    let letterhead = Letterhead {
+        image: None,
+        name: "First org".to_owned(),
+        address: Vec::new(),
+    };
+    let record = r#"{"name": "First org", "ext": {"example": {"changes": 3}}}"#;
+
+    let printed = pdf(summary.template, record, &letterhead).unwrap();
+    assert!(printed.starts_with(b"%PDF-"));
+    assert_eq!(printed, pdf(summary.template, record, &letterhead).unwrap());
+    assert!(pdf(summary.template, r#"{"name": "First org"}"#, &letterhead).is_err());
 }

@@ -36,7 +36,7 @@ pub fn pack() -> Pack {
         prints: vec![Print {
             key: "example.summary",
             record: "orgs",
-            template: "{{name}}: {{ext.example.changes}} changes",
+            template: "#data.name: #data.ext.example.changes changes",
         }],
         apps: Vec::new(),
     }
