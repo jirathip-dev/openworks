@@ -58,14 +58,14 @@ GitHub-hosted runners, with read-only permissions; a fork's pull request gets no
 
 ## Releases
 
-The four crates and `openworks-web` share one version, the workspace's in `Cargo.toml`. Once `ci` is green on `main`,
-`.github/workflows/release.yml` tags `v<version>` and writes its changelog from the merged PRs' titles, unless that tag
-exists, then publishes `openworks-core`, `openworks-db`, `openworks-server` and `openworks` to crates.io and
-`openworks-web` to npm from that tag, skipping a package whose version is there already. It needs the repo secrets
-`CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` and fails naming the missing one before anything is published. The
-`local/publish` gate dry-runs both publishes on every pull request. The `local/surface` gate fails a
-change that drops or changes a public Rust item, a `web` declaration or a `contract` entry of the last release unless
-the version makes it a breaking release.
+The four crates and `openworks-web` share one version, the workspace's in `Cargo.toml`. Pushing the tag `v<version>` to
+the GitLab mirror runs the `release` job in `.gitlab-ci.yml`, the only job that runs on GitLab.com: it publishes
+`openworks-core`, `openworks-db`, `openworks-server` and `openworks` to crates.io and `openworks-web` to npm from that
+tag, skipping a package whose version is there already. It publishes tokenless, no stored registry token: add a GitLab
+trusted publisher for project `guyjrt/openworks` and CI file `.gitlab-ci.yml`, no environment, on crates.io for each of
+the four crates and on npm for `openworks-web`. The `local/publish` gate dry-runs both publishes on every pull request.
+The `local/surface` gate fails a change that drops or changes a public Rust item, a `web` declaration or a `contract`
+entry of the last release unless the version is a breaking one.
 
 ## Branch protection
 
