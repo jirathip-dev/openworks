@@ -15,6 +15,14 @@ const SCHEMA: &str = include_str!("server.sql");
 
 const DEMO_SEED: &str = "select count(*) from server.demo_seed";
 
+const MARK_DEMO: &str =
+    "insert into server.demo_seed (seeded_at) select $1 where not exists (select 1 from server.demo_seed)";
+
+const WIPE: [&str; 2] = [
+    "drop schema if exists server cascade",
+    "drop schema if exists works cascade",
+];
+
 /// A host over one Postgres database and a folder of files, one transaction at a time.
 pub struct Store {
     client: RefCell<Client>,
@@ -52,13 +60,31 @@ impl Store {
                 "select 1 from pg_advisory_xact_lock(hashtext('openworks.migrate'))",
                 &[],
             )?;
-            openworks_db::migrate(tx)?;
-            for statement in SCHEMA.split(';').map(str::trim) {
-                if !statement.is_empty() {
-                    tx.run(statement, &[])?;
-                }
+            schema(tx)
+        })
+    }
+
+    /// Migrates and marks this database as the public demo's seed; running it again changes nothing.
+    pub fn mark_demo(&self) -> Result<(), Fail> {
+        self.migrate()?;
+        let at = Value::Int(self.now());
+        self.transact(&mut |tx| tx.run(MARK_DEMO, std::slice::from_ref(&at)).map(drop))
+    }
+
+    /// Wipes every org, member and sign-in of the public demo and marks the database as its seed again, in one transaction; refuses a database the demo seed never marked.
+    pub fn reset_demo(&self) -> Result<(), Fail> {
+        let at = Value::Int(self.now());
+        self.transact(&mut |tx| {
+            if !marked(&tx.run(DEMO_SEED, &[])?) {
+                return Err(Fail::Invalid(
+                    "this database holds no demo seed; refusing to wipe it".to_owned(),
+                ));
             }
-            Ok(())
+            for statement in WIPE {
+                tx.run(statement, &[])?;
+            }
+            schema(tx)?;
+            tx.run(MARK_DEMO, std::slice::from_ref(&at)).map(drop)
         })
     }
 
@@ -69,7 +95,7 @@ impl Store {
             rows = tx.run(DEMO_SEED, &[])?;
             Ok(())
         })?;
-        Ok(matches!(rows.first().map(Vec::as_slice), Some([Value::Int(count)]) if *count > 0))
+        Ok(marked(&rows))
     }
 
     pub(crate) fn refuse_files(&self) {
@@ -152,6 +178,20 @@ impl Files for Folder {
             Err(error) => Err(stored(error)),
         }
     }
+}
+
+fn marked(rows: &[Row]) -> bool {
+    matches!(rows.first().map(Vec::as_slice), Some([Value::Int(count)]) if *count > 0)
+}
+
+fn schema(tx: &mut dyn Tx) -> Result<(), Fail> {
+    openworks_db::migrate(tx)?;
+    for statement in SCHEMA.split(';').map(str::trim) {
+        if !statement.is_empty() {
+            tx.run(statement, &[])?;
+        }
+    }
+    Ok(())
 }
 
 fn bound(value: &Value, kind: &Type) -> Box<dyn ToSql + Sync> {

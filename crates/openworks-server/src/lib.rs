@@ -7,6 +7,7 @@ mod demo;
 pub mod http;
 mod issuer;
 mod routes;
+mod seed;
 mod server;
 mod store;
 mod tokens;

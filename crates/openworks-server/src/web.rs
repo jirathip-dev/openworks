@@ -58,3 +58,15 @@ pub fn banner(mut answer: Answer) -> Answer {
     answer.body.splice(at..at, BANNER.bytes());
     answer
 }
+
+/// The page "Try it" answers once the public demo holds its most sandbox orgs.
+pub const FULL: &str = "<!doctype html><html><head><title>The demo is full</title></head><body><h1>The demo is full</h1><p>Every sandbox of the public demo is taken right now. They are wiped every night, so please try again tomorrow.</p></body></html>";
+
+/// The demo-is-full page as an answer.
+pub fn full() -> Answer {
+    Answer {
+        status: 503,
+        kind: "text/html; charset=utf-8",
+        body: FULL.as_bytes().to_vec(),
+    }
+}

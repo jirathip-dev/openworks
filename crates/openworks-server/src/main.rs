@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use openworks_server::{Issuer, Mode, Server, Store};
 
-const USAGE: &str = "usage: openworks-server migrate | init <org name> <owner email> | serve";
+const USAGE: &str =
+    "usage: openworks-server migrate | init <org name> <owner email> | serve | demo-seed <owner email> | demo-reset";
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -39,6 +40,18 @@ fn run(words: &[&str]) -> Result<String, String> {
             .init(name, owner)
             .map(|org| org.0)
             .map_err(|fail| fail.to_string()),
+        ["demo-seed", owner] => {
+            store.mark_demo().map_err(|fail| fail.to_string())?;
+            let demo = Server::new(&store, demo()?, web()).map_err(|refused| format!("{refused:?}"))?;
+            match demo.sandbox(owner).map_err(|fail| fail.to_string())? {
+                Some((org, _)) => Ok(org.0),
+                None => Err("the demo is full: it holds DEMO_MAX_ORGS orgs already".to_owned()),
+            }
+        }
+        ["demo-reset"] => store
+            .reset_demo()
+            .map(|()| "reset".to_owned())
+            .map_err(|fail| fail.to_string()),
         ["serve"] => {
             let address = or("OPENWORKS_ADDRESS", "127.0.0.1:8080");
             let listener = TcpListener::bind(&address).map_err(|error| format!("{address}: {error}"))?;
@@ -61,7 +74,7 @@ fn server(store: &Store) -> Result<Server<'_>, String> {
             &setting("OPENWORKS_ISSUER")?,
             &setting("OPENWORKS_CLIENT_ID")?,
         )?),
-        Ok("1") if store.demo_seeded().map_err(|fail| fail.to_string())? => Mode::Demo,
+        Ok("1") if store.demo_seeded().map_err(|fail| fail.to_string())? => demo()?,
         Ok("1") => {
             return Err(
                 "DEMO_MODE is set but this database holds no demo seed; refusing to start the public demo on it"
@@ -70,7 +83,20 @@ fn server(store: &Store) -> Result<Server<'_>, String> {
         }
         _ => return Err("DEMO_MODE is 1 or unset".to_owned()),
     };
-    Server::new(store, mode, PathBuf::from(or("OPENWORKS_WEB", "web"))).map_err(|refused| format!("{refused:?}"))
+    Server::new(store, mode, web()).map_err(|refused| format!("{refused:?}"))
+}
+
+fn demo() -> Result<Mode, String> {
+    or("DEMO_MAX_ORGS", "200")
+        .parse()
+        .ok()
+        .filter(|most: &i64| *most > 0)
+        .map(|sandboxes| Mode::Demo { sandboxes })
+        .ok_or_else(|| "DEMO_MAX_ORGS is a whole number of orgs, at least 1".to_owned())
+}
+
+fn web() -> PathBuf {
+    PathBuf::from(or("OPENWORKS_WEB", "web"))
 }
 
 fn setting(name: &str) -> Result<String, String> {

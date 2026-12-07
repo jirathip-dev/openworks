@@ -12,7 +12,7 @@ use crate::http::{self, Answer, Asked};
 use crate::issuer::{Issuer, Signed};
 use crate::routes::{Gate, Own};
 use crate::store::Store;
-use crate::{tokens, web};
+use crate::{seed, tokens, web};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -25,6 +25,10 @@ const MEMBER: &str =
 
 const ORG: &str = "insert into works.orgs (org_id, name, created_at) values ($1, $2, $3)";
 
+const SANDBOXES: &str = "select count(org_id) from works.orgs";
+
+const SANDBOX_LOCK: &str = "select 1 from pg_advisory_xact_lock(hashtext('openworks.sandbox'))";
+
 const PROPOSE: &str = "insert into server.proposals (proposal_id, org_id, person_id, path, body, state, at) values ($1, $2, $3, $4, $5, 'open', $6)";
 
 const OPEN: &str = "select proposal_id, path, body, at from server.proposals where org_id = $1 and person_id = $2 and state = 'open' order by at, proposal_id";
@@ -33,10 +37,10 @@ const CLOSE: &str = "update server.proposals set state = $4 where proposal_id = 
 
 const REOPEN: &str = "update server.proposals set state = 'open' where proposal_id = $1 and org_id = $2";
 
-/// How the server runs: signing people in through an OIDC issuer, or as the public demo.
+/// How the server runs: signing people in through an OIDC issuer, or as the public demo of at most `sandboxes` orgs.
 pub enum Mode {
     Issuer(Issuer),
-    Demo,
+    Demo { sandboxes: i64 },
 }
 
 /// The standalone server: the router over the store, how people sign in and the web bundle.
@@ -51,7 +55,7 @@ pub struct Server<'a> {
 impl<'a> Server<'a> {
     /// Routes the core's operations over the store; as the public demo it stores no files.
     pub fn new(store: &'a Store, mode: Mode, web: PathBuf) -> Result<Self, Refused> {
-        if matches!(mode, Mode::Demo) {
+        if matches!(mode, Mode::Demo { .. }) {
             store.refuse_files();
         }
         Ok(Self {
@@ -81,7 +85,7 @@ impl<'a> Server<'a> {
     /// Answers one request.
     pub fn answer(&self, asked: &Asked) -> Answer {
         let body = String::from_utf8_lossy(&asked.body);
-        let demo = matches!(self.mode, Mode::Demo);
+        let demo = matches!(self.mode, Mode::Demo { .. });
         let own = Own::find(&asked.method, &asked.path).filter(|own| demo || *own != Own::Demo);
         let Some(own) = own else {
             return match (asked.method.as_str(), asked.path.as_str()) {
@@ -119,11 +123,7 @@ impl<'a> Server<'a> {
                 org = Some((Id(found), false));
                 return Ok(());
             }
-            let id = self.store.id();
-            let at = self.store.now();
-            tx.run(ORG, &[text(&id.0), text(name.trim()), Value::Int(at)])?;
-            self.trail(tx, &id, &by, "server.init", name.trim())?;
-            org = Some((id, true));
+            org = Some((self.add_org(tx, &by, name, "server.init")?, true));
             Ok(())
         })?;
         let (org, added) = org.ok_or_else(|| Fail::Store("init wrote nothing".to_owned()))?;
@@ -131,6 +131,71 @@ impl<'a> Server<'a> {
             self.openworks.set_member(by, org.clone(), owner, Role::Owner)?;
         }
         Ok(org)
+    }
+
+    /// Adds a sandbox org of the demo's sample company with the visitor at `email` its owner, signed in; answers the org and their token, or `None` once the demo holds its most orgs.
+    pub fn sandbox(&self, email: &str) -> Result<Option<(Id, String)>, Fail> {
+        let Mode::Demo { sandboxes } = self.mode else {
+            return Err(Fail::Invalid("only the public demo adds sandbox orgs".to_owned()));
+        };
+        let email = openworks::address(email)?;
+        let person = Id(format!("demo:{email}"));
+        let mut org = None;
+        self.write(|tx| {
+            tx.run(SANDBOX_LOCK, &[])?;
+            let held = tx.run(SANDBOXES, &[])?;
+            if matches!(held.first().map(Vec::as_slice), Some([Value::Int(held)]) if *held < sandboxes) {
+                org = Some(self.add_org(tx, &person, seed::COMPANY, "server.sandbox")?);
+            }
+            Ok(())
+        })?;
+        let Some(org) = org else {
+            return Ok(None);
+        };
+        self.openworks
+            .set_member(person.clone(), org.clone(), &email, Role::Owner)?;
+        let caller = Caller {
+            person,
+            email,
+            org: org.clone(),
+            via: Via::Person,
+        };
+        let mut token = String::new();
+        self.write(|tx| {
+            token = tokens::issue(tx, &caller, self.store.now())?;
+            self.trail(tx, &caller.org, &caller.person, "server.sign-in", &caller.email)
+        })?;
+        seed::company(self.store.now(), &|path, body| {
+            let response = self.openworks.handle(&Request {
+                path: path.to_owned(),
+                credential: token.clone(),
+                idempotency_key: Some(format!("seed {path} {body}")),
+                body: body.to_owned(),
+            });
+            match response.status {
+                200 => Ok(response.body),
+                status => Err(Fail::Store(format!(
+                    "seeding {path} answered {status}: {}",
+                    response.body
+                ))),
+            }
+        })?;
+        Ok(Some((org, token)))
+    }
+
+    fn add_org(&self, tx: &mut dyn Tx, by: &Id, name: &str, operation: &str) -> Result<Id, Fail> {
+        let id = self.store.id();
+        tx.run(ORG, &[text(&id.0), text(name.trim()), Value::Int(self.store.now())])?;
+        self.trail(tx, &id, by, operation, name.trim())?;
+        Ok(id)
+    }
+
+    fn try_it(&self, email: &str) -> Answer {
+        match self.sandbox(email) {
+            Ok(Some((org, token))) => Answer::json(200, json!({"token": token, "org": org.0}).to_string()),
+            Ok(None) => web::full(),
+            Err(fail) => failed(&fail),
+        }
     }
 
     fn reply(&self, stream: &TcpStream) {
@@ -152,13 +217,13 @@ impl<'a> Server<'a> {
             .header("fly-client-ip")
             .map(str::to_owned)
             .or_else(|| stream.peer_addr().ok().map(|peer| peer.ip().to_string()));
-        matches!(self.mode, Mode::Demo) && !self.limit.allows(&client.unwrap_or_default(), self.store.now())
+        matches!(self.mode, Mode::Demo { .. }) && !self.limit.allows(&client.unwrap_or_default(), self.store.now())
     }
 
     fn config(&self) -> Json {
         match &self.mode {
             Mode::Issuer(issuer) => json!({"issuer": issuer.url(), "client_id": issuer.client()}),
-            Mode::Demo => json!({"demo": true}),
+            Mode::Demo { .. } => json!({"demo": true}),
         }
     }
 
@@ -170,9 +235,12 @@ impl<'a> Server<'a> {
             );
         };
         let field = |name: &str| asked.get(name).and_then(Json::as_str).unwrap_or_default();
+        if own == Own::Demo && field("org").is_empty() {
+            return self.try_it(field("email"));
+        }
         let signed = match (&self.mode, own) {
             (Mode::Issuer(issuer), Own::SignIn) => issuer.check(field("id_token"), self.store.now() / 1000),
-            (Mode::Demo, Own::Demo) => Ok(Signed {
+            (Mode::Demo { .. }, Own::Demo) => Ok(Signed {
                 subject: format!("demo:{}", field("email").trim().to_lowercase()),
                 email: field("email").to_owned(),
             }),

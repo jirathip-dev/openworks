@@ -456,7 +456,8 @@ pub fn mounts() -> Vec<Mount> {
     crate::AREAS.iter().map(|mount| mount()).collect()
 }
 
-pub(crate) fn address(text: &str) -> Result<String, Fail> {
+/// The email in `text`, trimmed and lowercased, if it reads as one.
+pub fn address(text: &str) -> Result<String, Fail> {
     let email = text.trim().to_lowercase();
     if email.contains('@') && !email.contains(char::is_whitespace) {
         Ok(email)

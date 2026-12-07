@@ -36,7 +36,7 @@ Open field and site work: sites, projects, jobs, planner, crews, daily reports.
 `openworks-server migrate`, then `openworks-server init <org name> <owner email>` (once: with an org already there it
 answers that org's id), then `openworks-server serve`. It reads `OPENWORKS_DATABASE_URL`, `OPENWORKS_ISSUER` and
 `OPENWORKS_CLIENT_ID` (any OIDC issuer), and optionally `OPENWORKS_ADDRESS` (`127.0.0.1:8080`), `OPENWORKS_WEB` (the
-web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECONDS` (`60`, how often due work runs).
+web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECONDS` (`60`, how often due work runs). The public demo (`DEMO_MODE=1`: a seeded sandbox org per visitor, at most `DEMO_MAX_ORGS`, reset nightly) is in [docs/demo.md](docs/demo.md); one command seeds a local database for it: `openworks-server demo-seed <owner email>`.
 
 | Request | What |
 |---|---|
@@ -47,7 +47,7 @@ web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECO
 | `POST <route>` | each route of `GET /openapi.json`, with `Authorization: Bearer <token>` |
 | `GET <anything else>` | a file of the web bundle, else its `index.html` |
 
-The server's Postgres tests run when `OPENWORKS_TEST_DATABASE_URL` names a database (the `main` and `server` ones are ignored unless run with `-- --include-ignored`); CI's `local/postgres` gate sets it.
+The server's Postgres tests run when `OPENWORKS_TEST_DATABASE_URL` names a database (the `demo`, `main` and `server` ones are ignored unless run with `-- --include-ignored`); CI's `local/postgres` gate sets it.
 
 ## Checks
 
