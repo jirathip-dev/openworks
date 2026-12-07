@@ -589,7 +589,16 @@ const approvals = {
     ]),
     filled: screen("approvals", "Approvals", "approvals", true, [], [
       chips("which", "which", ["All", "Reports", "Orders"], "All"),
-      ask("r881", "Daily report · Install, Bay 4", "Ana Silva · Tue 1 Dec", [["People", "3 · 22.5 h"], ["Work done", "Frames on the north wall"], ["Issues", "Rain 10:00 to 11:30"], ["Photos", "2"]]),
+      { ...ask("r881", "Daily report · Install, Bay 4", "Ana Silva · Tue 1 Dec", []), blocks: [
+        { type: "stat", id: "r881-crew", items: [{ label: "people", value: 3 }, { label: "hours", value: 22.5 }] },
+        { type: "text", id: "r881-done", markdown: "**Work done**\nFrames up on the north wall: 14 of 18 fixed at the base plate. Sheeting starts tomorrow." },
+        { type: "text", id: "r881-issues", tone: "warn", markdown: "**Issues**\nRain 10:00 to 11:30; work stopped and the frames were covered." },
+        { type: "images", id: "r881-photos", size: "small", items: [
+          { src: "/files/north-wall.jpg", alt: "North wall, frames up" },
+          { src: "/files/frames-detail.jpg", alt: "Frames fixed at the base plate" },
+          { src: "/files/rain.jpg", alt: "Rain over the bay at 10:00" },
+        ] },
+      ] },
       ask("o214", "Job order JO-214 · Make good, Level 2", "Priya Nair · for Crew C", [["Days", "Thu 10 Dec"], ["Site", "Main hall"]]),
       section("decided", "Decided", [
         list("decided-rows", [

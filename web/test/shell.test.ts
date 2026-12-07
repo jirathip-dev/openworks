@@ -109,11 +109,14 @@ const designApprovals: Approvals = {
       kind: "report",
       title: "Daily report · Install, Bay 4",
       subtitle: "Ana Silva · Tue 1 Dec",
-      facts: [
-        ["People", "3 · 22.5 h"],
-        ["Work done", "Frames on the north wall"],
-        ["Issues", "Rain 10:00 to 11:30"],
-        ["Photos", "2"],
+      people: 3,
+      hours: 22.5,
+      done: "Frames up on the north wall: 14 of 18 fixed at the base plate. Sheeting starts tomorrow.",
+      issues: "Rain 10:00 to 11:30; work stopped and the frames were covered.",
+      photos: [
+        { id: "p1", name: "North wall, frames up", src: "/files/north-wall.jpg" },
+        { id: "p2", name: "Frames fixed at the base plate", src: "/files/frames-detail.jpg" },
+        { id: "p3", name: "Rain over the bay at 10:00", src: "/files/rain.jpg" },
       ],
     },
     { id: "o214", kind: "order", title: "Job order JO-214 · Make good, Level 2", subtitle: "Priya Nair · for Crew C", facts: [["Days", "Thu 10 Dec"], ["Site", "Main hall"]] },
@@ -142,6 +145,18 @@ test("Job orders draw the design's filled screen with the picked order from the 
 
 test("Approvals draw the design's filled screen from what waits and what was decided", async () => {
   assert.deepEqual(await drawn("/approvals", { shell: () => filled, read: { approvals: () => designApprovals } }), fixture("approvals.filled.json"));
+});
+
+test("a daily report with no issues and no photos shows only its stat and work done", async () => {
+  const quiet: Approvals = {
+    waiting: [{ id: "r879", kind: "report", title: "Daily report · Site survey", subtitle: "Tomás Reyes · Mon 30 Nov", people: 2, hours: 15, done: "Levels taken across Bay 6 and the access road; the set-out pegs are in.", issues: "", photos: [] }],
+    decided: [],
+  };
+  const card = (await drawn("/approvals", { read: { approvals: () => quiet } })).blocks.find((b) => b.id === "r879");
+  assert.deepEqual(card?.type === "card" && card.blocks, [
+    { type: "stat", id: "r879-crew", items: [{ label: "people", value: 2 }, { label: "hours", value: 15 }] },
+    { type: "text", id: "r879-done", markdown: "**Work done**\nLevels taken across Bay 6 and the access road; the set-out pegs are in." },
+  ]);
 });
 
 test("the chips filter orders by status and approvals by kind", async () => {

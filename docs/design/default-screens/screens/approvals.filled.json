@@ -97,32 +97,46 @@
       "subtitle": "Ana Silva · Tue 1 Dec",
       "blocks": [
         {
-          "type": "list",
-          "id": "r881-facts",
-          "rows": [
+          "type": "stat",
+          "id": "r881-crew",
+          "items": [
             {
-              "type": "row",
-              "id": "r881-f0",
-              "title": "People",
-              "value": "3 · 22.5 h"
+              "label": "people",
+              "value": 3
             },
             {
-              "type": "row",
-              "id": "r881-f1",
-              "title": "Work done",
-              "value": "Frames on the north wall"
+              "label": "hours",
+              "value": 22.5
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "r881-done",
+          "markdown": "**Work done**\nFrames up on the north wall: 14 of 18 fixed at the base plate. Sheeting starts tomorrow."
+        },
+        {
+          "type": "text",
+          "id": "r881-issues",
+          "tone": "warn",
+          "markdown": "**Issues**\nRain 10:00 to 11:30; work stopped and the frames were covered."
+        },
+        {
+          "type": "images",
+          "id": "r881-photos",
+          "size": "small",
+          "items": [
+            {
+              "src": "/files/north-wall.jpg",
+              "alt": "North wall, frames up"
             },
             {
-              "type": "row",
-              "id": "r881-f2",
-              "title": "Issues",
-              "value": "Rain 10:00 to 11:30"
+              "src": "/files/frames-detail.jpg",
+              "alt": "Frames fixed at the base plate"
             },
             {
-              "type": "row",
-              "id": "r881-f3",
-              "title": "Photos",
-              "value": "2"
+              "src": "/files/rain.jpg",
+              "alt": "Rain over the bay at 10:00"
             }
           ]
         }
