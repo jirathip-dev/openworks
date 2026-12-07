@@ -1,5 +1,5 @@
 import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
-import { chip, expiring, open, picker, popover, requirement, type OpenSeat, type Requirements, type SeatDocuments } from "../documents.ts";
+import { chip, expiring, jobDays, open, picker, popover, requiredBox, requiredSection, requirement, type OpenSeat, type Required, type Requirements, type SeatDocuments } from "../documents.ts";
 import type { Entry } from "../screen.ts";
 import type { Fill, Page } from "../shell.ts";
 
@@ -17,7 +17,7 @@ export type Hours = { person: string; day: Day; hours: number };
 
 export type Seated = { zone: string; seats: (SeatDocuments | OpenSeat)[] };
 
-export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[]; documents?: Seated };
+export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[]; documents?: Seated; required?: Required };
 
 export type Plan = { from: Day; to: Day; off: Day[]; crews: Crew[]; sites: string[]; jobs: Job[]; open?: Opened };
 
@@ -137,7 +137,7 @@ const stages: { id: Stage; label: string }[] = [
 
 const vacant = (s: SeatDocuments | OpenSeat): s is OpenSeat => "candidates" in s;
 
-const seated = (crew: string, d: Seated | undefined): Block[] =>
+const seated = (crew: string, j: Job, d: Seated | undefined): Block[] =>
   d?.seats.length
     ? [
         {
@@ -145,15 +145,17 @@ const seated = (crew: string, d: Seated | undefined): Block[] =>
           id: "seats",
           header: `${crew} · seats`,
           blocks: [
-            { type: "text", id: "seats-note", markdown: `Each seat's documents are judged on the job's days. Tap a chip to see them${d.seats.some(vacant) ? ", or an open seat to pick someone" : ""}.` },
+            { type: "text", id: "seats-note", markdown: `Each seat's documents are judged on the job's days, ${jobDays(j.start, j.end)}. Tap a chip to see them${d.seats.some(vacant) ? ", or an open seat to pick someone" : ""}.` },
             { type: "list", id: "seat-rows", rows: d.seats.map((s) => (vacant(s) ? open(s) : chip(s))) },
           ],
         },
       ]
     : [];
 
-const sheets = (o: Opened, org: string | null): Block[] =>
-  o.documents?.seats.map((s) => (vacant(s) ? picker(s, { job: o.job.title, start: o.job.start, end: o.job.end, org }) : popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" }))) ?? [];
+const sheets = (o: Opened, org: string | null): Block[] => [
+  ...(o.documents?.seats.map((s) => (vacant(s) ? picker(s, { job: o.job.title, start: o.job.start, end: o.job.end, org }) : popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" }))) ?? []),
+  ...(o.required?.write ? [requiredBox(o.job, o.required)] : []),
+];
 
 const facts = (p: Plan, o: Opened, fill: Fill): Block => {
   const j = o.job;
@@ -178,7 +180,8 @@ const facts = (p: Plan, o: Opened, fill: Fill): Block => {
           fact("f6", "Reports", `${o.reports} of ${span(j.start, j.end).length}`, { tap: { open: `/jobs/${j.id}/reports` }, accessory: "chevron" }),
         ],
       },
-      ...seated(crew?.name ?? "Crew", o.documents),
+      ...(o.required ? [requiredSection(o.required)] : []),
+      ...seated(crew?.name ?? "Crew", j, o.documents),
       ...fill("pack-job"),
       { type: "button", id: "open-order", label: "Open job order", action: "open-order" },
       { type: "button", id: "edit-job", label: "Edit job", action: "edit-job", style: "primary" },

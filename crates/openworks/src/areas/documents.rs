@@ -4,28 +4,19 @@ use openworks_core::{
     Call, Chip, Date, Declaration, Expiry, Fail, Id, Mount, Reach, Record, Right, Row, Standing, Tx, Value, Who,
     Window, Word, masked,
 };
-use openworks_db::document_types::{GET as TYPE, LIST as TYPES_SQL, SAVE as TYPE_SAVE_SQL};
+use openworks_db::document_types::GET as TYPE;
 use openworks_db::required_documents::{ADD as REQUIRE_ADD, CLEAR as REQUIRE_CLEAR, LIST as REQUIRED_SQL};
 use openworks_db::worker_documents::{
     ADD, CURRENT, EARLIER as EARLIER_SQL, FILE as FILE_SQL, HELD as HELD_SQL, HOLDS, NUMBER as NUMBER_SQL,
 };
 use openworks_db::{attachments, jobs, orgs, seats, workers};
 
-use crate::clients::{lines, named, org};
+use crate::clients::{lines, org};
 use crate::files::store;
 use crate::jobs::{date, job, window};
 use crate::orgs::today;
 use crate::projects::{first, plain, reaching, records, text};
 use crate::router::json;
-use crate::tasks::count;
-
-/// Lists the company's document types by sort, as records of kind `document_types`.
-pub const TYPES: Declaration =
-    openworks_core::list!("types", needs: Read, record: "document_types", queries: [TYPES_SQL], types);
-
-/// Adds a document type from `key`, `name` and `sort` lines, or renames and resorts the one with that key; answers the key.
-pub const TYPE_SAVE: Declaration =
-    openworks_core::write!("type-save", needs: Settings, queries: [TYPE_SAVE_SQL], type_save);
 
 /// Reads the document types the job with the body's id requires, a `title<TAB>type` line each; an empty title is every seat.
 pub const REQUIRED: Declaration =
@@ -98,20 +89,6 @@ pub const FILE: Declaration = openworks_core::read!("file", needs: Read, queries
 const TAG: &str = "documents/";
 const EXPIRES: usize = 4;
 const NUMBERED: usize = 8;
-
-fn types(who: &Who, tx: &mut dyn Tx, _: &str) -> Result<Vec<Record>, Fail> {
-    records(tx.run(TYPES_SQL, &[org(who)])?, &["name", "sort"])
-}
-
-fn type_save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let [key, name, sort] = lines(call.body)?;
-    if key.is_empty() {
-        return Err(Fail::Invalid("a document type needs a key".to_owned()));
-    }
-    let sort = Value::Int(count("sort", sort)?);
-    tx.run(TYPE_SAVE_SQL, &[org(call.who), text(key), named(name)?, sort])?;
-    Ok(key.to_owned())
-}
 
 fn required(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
@@ -573,8 +550,6 @@ fn file(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 
 pub(crate) fn mount() -> Mount {
     Mount::new("/documents", "documents")
-        .operation(&TYPES, Reach::Org)
-        .operation(&TYPE_SAVE, Reach::Org)
         .operation(&REQUIRED, Reach::Org)
         .operation(&REQUIRE, Reach::Org)
         .operation(&UPLOAD, Reach::Org)

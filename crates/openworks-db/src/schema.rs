@@ -128,7 +128,7 @@ tables! {
     ],
     "inspection_photos": ["attachment_id", "inspection_id", "item_key"],
     "report_plan": ["report_id", "task_id", "note"],
-    "document_types": ["type_key", "name", "sort"],
+    "document_types": ["type_key", "name", "sort", "retired_at"],
     "worker_documents": [
         "document_id", "worker_id", "type_key", "attachment_id", "expires_on", "replaces", "added_by", "added_at",
         "number", "issued_on", "link", "source_id"

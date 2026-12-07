@@ -7,11 +7,11 @@ export type At = { at: Destination; path: string; rest: string[]; picked: string
 /// What a page is drawn with: the place, the shell and the slots' filler.
 export type Drawn = At & { shell: Shell; fill: Fill };
 
-/// One default screen: its data with no reader, its page from that data, and the actions it answers itself.
+/// One default screen: its data with no reader, its page from that data, and the actions it answers itself, `host` passing one on.
 export type Entry<Data> = {
   none: Data;
   page: (data: Data, at: Drawn) => Page;
-  act?: (a: Action, at: At, read: (() => Promise<Data>) | undefined) => Answer | undefined | Promise<Answer | undefined>;
+  act?: (a: Action, at: At, read: (() => Promise<Data>) | undefined, host: () => Promise<Answer>) => Answer | undefined | Promise<Answer | undefined>;
 };
 
 export const one = <T extends string>(options: readonly T[], value: string | null, or: T): T => options.find((o) => o === value) ?? or;

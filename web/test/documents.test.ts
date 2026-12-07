@@ -74,6 +74,8 @@ const modal = (blocks: Block[], id: string) => {
 
 test("both chips open the popover: the required types first, then Other documents (N)", async () => {
   const blocks = await drawn([ana, ben]);
+  const note = find(blocks, "seats-note");
+  assert.equal(note?.type === "text" && note.markdown, "Each seat's documents are judged on the job's days, Mon 14 Dec to Fri 18 Dec. Tap a chip to see them.");
   const rows = find(blocks, "seat-rows");
   assert.deepEqual(rows?.type === "list" && rows.rows, [
     { type: "row", id: "s1", title: "Ana Silva", subtitle: "Lead", badge: { text: "✓ valid", tone: "ok" }, tap: { sheet: "documents-w1" }, accessory: "chevron" },
@@ -83,21 +85,21 @@ test("both chips open the popover: the required types first, then Other document
   const popover = modal(blocks, "documents-w2");
   assert.deepEqual(ids(popover.blocks), ["required-head", "need-first_aid", "need-height", "need-rigging", "other-head", "other-d41", "other-d42"]);
   assert.deepEqual(find(popover.blocks, "other-head"), { type: "text", id: "other-head", markdown: "**Other documents (2)**" });
-  assert.equal(popover.message, "Rigger on Install, Bay 4. Not valid: Working at height expires Fri 11 Dec, before the job starts; Rigging missing. Checked against the job's days, Mon 14 Dec to Fri 18 Dec 2026, UTC+07:00.");
+  assert.equal(popover.message, "Rigger on Install, Bay 4. Not valid: Working at height expires Fri 11 Dec, before the job starts; Rigging none held. Checked against the job's days, Mon 14 Dec to Fri 18 Dec, UTC+07:00.");
 });
 
 test("a required type shows View and Replace when held, Upload when missing, and its Earlier versions with who replaced it and when; other documents View only", async () => {
   const popover = modal(await drawn([ben]), "documents-w2");
   const card = (id: string) => find(popover.blocks, id);
   const height = card("need-height");
-  assert.deepEqual(height?.type === "card" && [height.badge, height.subtitle], [{ text: "expires before job", tone: "bad" }, { text: "d33.pdf · added 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" }]);
+  assert.deepEqual(height?.type === "card" && [height.badge, height.subtitle], [{ text: "✕ not valid", tone: "bad" }, { text: "d33.pdf · added Mon 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" }]);
   assert.deepEqual(labels(height), ["View document-view", "Replace document-replace", "View document-view", "View document-view"]);
   const earlier = card("earlier-d33");
   assert.deepEqual(earlier?.type === "card" && [earlier.fold, earlier.blocks?.map((v) => v.type === "card" && [v.title, v.subtitle])], [
     { line: "Earlier versions (2)" },
     [
-      ["Replaced by Ana Silva, 2 Dec 2024", "d32.pdf · added 30 Nov 2022 · expired 1 Dec 2024"],
-      ["Replaced by Tomás Reyes, 30 Nov 2022", "d31.pdf · added 30 Nov 2022 · expired 1 Dec 2024"],
+      ["Replaced by Ana Silva, Mon 2 Dec 2024", "d32.pdf · added Wed 30 Nov 2022 · expired Sun 1 Dec 2024"],
+      ["Replaced by Tomás Reyes, Wed 30 Nov 2022", "d31.pdf · added Wed 30 Nov 2022 · expired Sun 1 Dec 2024"],
     ],
   ]);
   const view = (id: string) => [{ type: "button", id: `view-${id}`, label: "View", action: "document-view", values: { document: id } }];
@@ -113,16 +115,16 @@ test("a member without the documents right sees View only, and a missing type sa
   assert.equal(every.length, 9);
   assert.deepEqual(new Set(every), new Set(["View document-view"]));
   const rigging = find(modal(blocks, "documents-w2").blocks, "need-rigging");
-  assert.deepEqual(rigging?.type === "card" && rigging.subtitle, { text: "No document yet. Someone with the documents right can upload it.", tone: "bad" });
+  assert.deepEqual(rigging?.type === "card" && rigging.subtitle, { text: "None held. Someone with the documents right can upload it.", tone: "bad" });
 });
 
 test("a document that runs out during the job draws the amber chip and names its day", async () => {
   const blocks = await drawn([lena]);
   const row = find(blocks, "s3");
   assert.deepEqual(row?.type === "row" && row.badge, { text: "⚠ expires during job", tone: "warn" });
-  assert.equal(modal(blocks, "documents-w3").message, "Labourer on Install, Bay 4. Expires during the job: First aid on Wed 16 Dec. Checked against the job's days, Mon 14 Dec to Fri 18 Dec 2026, UTC+07:00.");
+  assert.equal(modal(blocks, "documents-w3").message, "Labourer on Install, Bay 4. Expires during the job: First aid on Wed 16 Dec. Checked against the job's days, Mon 14 Dec to Fri 18 Dec, UTC+07:00.");
   const card = find(modal(blocks, "documents-w3").blocks, "need-first_aid");
-  assert.deepEqual(card?.type === "card" && card.badge, { text: "expires during job", tone: "warn" });
+  assert.deepEqual(card?.type === "card" && card.badge, { text: "⚠ expires during job", tone: "warn" });
 });
 
 test("a document's number shows masked to its last 4 characters with its issue date, in the card and its earlier versions", async () => {
@@ -133,9 +135,9 @@ test("a document's number shows masked to its last 4 characters with its issue d
     const b = find(popover.blocks, id);
     return b?.type === "card" ? b.subtitle : undefined;
   };
-  assert.deepEqual(subtitle("need-height"), { text: "d33.pdf · No. ••••1202 · issued 29 Nov 2024 · added 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
-  assert.equal(subtitle("version-d32"), "d32.pdf · No. ••••1130 · issued 28 Nov 2022 · added 30 Nov 2022 · expired 1 Dec 2024");
-  assert.equal(subtitle("other-d41"), "d41.pdf · No. •••• · added 2 Dec 2024 · expires 2 Jun 2030");
+  assert.deepEqual(subtitle("need-height"), { text: "d33.pdf · No. ••••1202 · issued Fri 29 Nov 2024 · added Mon 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
+  assert.equal(subtitle("version-d32"), "d32.pdf · No. ••••1130 · issued Mon 28 Nov 2022 · added Wed 30 Nov 2022 · expired Sun 1 Dec 2024");
+  assert.equal(subtitle("other-d41"), "d41.pdf · No. •••• · added Mon 2 Dec 2024 · expires Sun 2 Jun 2030");
   assert.ok(!JSON.stringify(popover).includes("WAH-"));
 });
 
@@ -144,7 +146,7 @@ test("a linked file shows as linked file and its View opens the link, in the car
   const linked = { ...held("d33", "Working at height", "before", "2026-12-11", [{ ...old("d32", "Ana Silva", "2024-12-02"), link: "https://files.example/w2/height-2022.pdf" }]), link: url };
   const popover = modal(await drawn([{ ...ben, needed: [{ key: "height", type: "Working at height", held: linked }], other: [] }]), "documents-w2");
   const card = find(popover.blocks, "need-height");
-  assert.deepEqual(card?.type === "card" && card.subtitle, { text: "linked file · added 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
+  assert.deepEqual(card?.type === "card" && card.subtitle, { text: "linked file · added Mon 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
   const acts = find(popover.blocks, "acts-d33");
   assert.deepEqual(acts?.type === "card" && acts.buttons, [
     { type: "button", id: "view-d33", label: "View", tap: { url } },
@@ -152,7 +154,7 @@ test("a linked file shows as linked file and its View opens the link, in the car
   ]);
   const version = find(popover.blocks, "version-d32");
   assert.deepEqual(version?.type === "card" && [version.subtitle, version.buttons], [
-    "linked file · added 30 Nov 2022 · expired 1 Dec 2024",
+    "linked file · added Wed 30 Nov 2022 · expired Sun 1 Dec 2024",
     [{ type: "button", id: "view-d32", label: "View", tap: { url: "https://files.example/w2/height-2022.pdf" } }],
   ]);
 });
@@ -233,7 +235,7 @@ test("an open seat sits among the seats and opens its picker; with no one left t
   assert.deepEqual(rows?.type === "list" && rows.rows.map((r) => r.id), ["s1", "s3"]);
   assert.deepEqual(find(blocks, "s3"), { type: "row", id: "s3", title: "Open seat", subtitle: "Rigger", value: "Assign", tap: { sheet: "assign-s3" }, accessory: "chevron" });
   const note = find(blocks, "seats-note");
-  assert.equal(note?.type === "text" && note.markdown, "Each seat's documents are judged on the job's days. Tap a chip to see them, or an open seat to pick someone.");
+  assert.equal(note?.type === "text" && note.markdown, "Each seat's documents are judged on the job's days, Mon 14 Dec to Fri 18 Dec. Tap a chip to see them, or an open seat to pick someone.");
   const m = picker(blocks);
   assert.deepEqual(m.blocks, [{ type: "text", id: "no-one", markdown: "**No one is left to seat.** Everyone else in Northgate Works is already seated on Install, Bay 4. Add people in Crew and equipment." }]);
   assert.deepEqual([m.ok, m.cancel], ["Close", undefined]);

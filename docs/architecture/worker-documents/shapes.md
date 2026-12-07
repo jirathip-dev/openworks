@@ -150,8 +150,10 @@ One area file, mounted at `/documents` with the key `documents`. **T** a read to
 
 | Operation | Kind | Needs | Body | Answers | |
 |---|---|---|---|---|---|
-| `types` | list | read | nothing | records of kind `document_types`: `name`, `sort` | T |
-| `type-save` | write | settings | `key`, `name`, `sort` | the key | H |
+| `types` | list | read | nothing | records of kind `document_types`: `name`, `sort`, `retired_at` (null while in use) | T |
+| `type-save` | write | documents | `key`, `name`, `sort` | the key | H |
+| `type-retire` | write | documents | the type's key; documents already held keep it | the key | H |
+| `type-restore` | write | documents | a retired type's key | the key | H |
 | `required` | read | read, on the job | the job's id | a title, a tab and a type a line: the lines `require` takes | T |
 | `require` | write | write, on the job | the job's id, then those lines; the job's whole set | the job's id | P |
 | `upload` | create | documents | `worker_id`, `type`, `expires_on`, `name`, content | the new document's id | H |

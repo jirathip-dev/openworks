@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use openworks::Host;
 use openworks_core::{Fail, Row, Value};
-use openworks_db::{required_documents, worker_documents};
+use openworks_db::{document_types, required_documents, worker_documents};
 use openworks_server::Store;
 
 const SEED: [&str; 7] = [
@@ -151,6 +151,27 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
     assert_eq!(
         required,
         [vec![text("Lead"), text("first_aid")], vec![text(""), text("rigging")]]
+    );
+}
+
+#[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
+fn the_database_retires_a_document_type_keeping_the_first_time_and_restores_it() {
+    let (store, org) = seeded();
+    let call =
+        |sql: &'static str, params: &[Value]| run(&store, sql, &[std::slice::from_ref(&org), params].concat()).unwrap();
+    let rigging = |retired: Value| [text("rigging"), text("Rigging"), Value::Int(2), retired];
+    assert_eq!(
+        call(document_types::RETIRE, &[text("rigging"), Value::Int(5)]),
+        [[text("rigging")]]
+    );
+    call(document_types::RETIRE, &[text("rigging"), Value::Int(9)]);
+    assert_eq!(call(document_types::GET, &[text("rigging")]), [rigging(Value::Int(5))]);
+    assert_eq!(call(document_types::RESTORE, &[text("rigging")]), [[text("rigging")]]);
+    assert_eq!(call(document_types::GET, &[text("rigging")]), [rigging(Value::Null)]);
+    assert_eq!(
+        call(document_types::RETIRE, &[text("none"), Value::Int(5)]),
+        Vec::<Row>::new()
     );
 }
 

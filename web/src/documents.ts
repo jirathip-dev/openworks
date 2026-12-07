@@ -16,6 +16,12 @@ type Chip = "valid" | "expiring" | "not_valid";
 
 type Checked = { job: string; start: Day; end: Day; zone: string };
 
+/// A company document type: its key, its name as written, and whether it is retired.
+export type DocumentType = { key: string; name: string; retired: boolean };
+
+/// A job's required types and what the box offers: an empty `title` is every seat; the box names its chips `every` and `title:<title>`.
+export type Required = { write: boolean; titles: string[]; types: DocumentType[]; needs: { title: string; type: string }[] };
+
 export type SeatDocuments = { seat: string; title: string; worker: string; name: string; chip: Chip; needed: Needed[]; other: Held[]; write: boolean };
 
 type Reason = { type: string; standing: Exclude<Standing, "valid"> | "missing"; expires?: Day };
@@ -32,21 +38,15 @@ const parts = (d: Day) => {
   const [y = 0, m = 1, n = 1] = d.split("-").map(Number);
   return { y, m, n };
 };
-const date = (d: Day) => {
+const day = (d: Day, year: number) => {
   const { y, m, n } = parts(d);
-  return `${n} ${months[m - 1]} ${y}`;
-};
-const day = (d: Day) => {
-  const { y, m, n } = parts(d);
-  return `${weekdays[new Date(Date.UTC(y, m - 1, n)).getUTCDay()]} ${n} ${months[m - 1]}`;
+  return `${weekdays[new Date(Date.UTC(y, m - 1, n)).getUTCDay()]} ${n} ${months[m - 1]}${y === year ? "" : ` ${y}`}`;
 };
 
-const badges: Record<Standing | "missing", { text: string; tone: Tone }> = {
-  valid: { text: "valid", tone: "ok" },
-  during: { text: "expires during job", tone: "warn" },
-  before: { text: "expires before job", tone: "bad" },
-  expired: { text: "expired", tone: "bad" },
-  missing: { text: "missing", tone: "bad" },
+/// A job's days as every document screen writes them: `Mon 14 Dec to Fri 18 Dec`, a year only off the start's.
+export const jobDays = (start: Day, end: Day) => {
+  const year = parts(start).y;
+  return start === end ? day(start, year) : `${day(start, year)} to ${day(end, year)}`;
 };
 
 const chips: Record<Chip, { text: string; tone: Tone }> = {
@@ -55,11 +55,15 @@ const chips: Record<Chip, { text: string; tone: Tone }> = {
   not_valid: { text: "✕ not valid", tone: "bad" },
 };
 
-const until: Record<Standing, (d: Day) => string> = {
-  valid: (d) => `expires ${date(d)}`,
-  during: (d) => `expires ${day(d)}, during the job`,
-  before: (d) => `expires ${day(d)}, before the job starts`,
-  expired: (d) => `expired ${date(d)}`,
+const judged: Record<Standing | "missing", Chip> = { valid: "valid", during: "expiring", before: "not_valid", expired: "not_valid", missing: "not_valid" };
+
+const badge = (s: Standing | "missing") => chips[judged[s]];
+
+const until: Record<Standing, (d: Day, year: number) => string> = {
+  valid: (d, y) => `expires ${day(d, y)}`,
+  during: (d, y) => `expires ${day(d, y)}, during the job`,
+  before: (d, y) => `expires ${day(d, y)}, before the job starts`,
+  expired: (d, y) => `expired ${day(d, y)}`,
 };
 
 const sheet = (s: SeatDocuments) => `documents-${s.worker}`;
@@ -80,27 +84,27 @@ const masked = (n: string) => {
   return `••••${chars.length > 4 ? chars.slice(-4).join("") : ""}`;
 };
 
-const file = (d: Version | Held) => [d.link ? "linked file" : d.file, ...(d.number ? [`No. ${masked(d.number)}`] : []), ...(d.issued ? [`issued ${date(d.issued)}`] : [])].join(" · ");
+const file = (d: Version | Held, y: number) => [d.link ? "linked file" : d.file, ...(d.number ? [`No. ${masked(d.number)}`] : []), ...(d.issued ? [`issued ${day(d.issued, y)}`] : [])].join(" · ");
 
-const line = (h: Held) => `${file(h)} · added ${date(h.added)} · ${h.expires ? until[h.standing](h.expires) : "no expiry"}`;
+const line = (h: Held, y: number) => `${file(h, y)} · added ${day(h.added, y)} · ${h.expires ? until[h.standing](h.expires, y) : "no expiry"}`;
 
-const subtitle = (h: Held) => (h.standing === "valid" ? line(h) : { text: line(h), tone: badges[h.standing].tone });
+const subtitle = (h: Held, y: number) => (h.standing === "valid" ? line(h, y) : { text: line(h, y), tone: badge(h.standing).tone });
 
-const earlier = (h: Held): Block => ({
+const earlier = (h: Held, y: number): Block => ({
   type: "card",
   id: `earlier-${h.id}`,
   fold: { line: `Earlier versions (${h.earlier.length})` },
   blocks: h.earlier.map((v) => ({
     type: "card",
     id: `version-${v.id}`,
-    title: `Replaced by ${v.replacedBy}, ${date(v.replacedAt)}`,
-    subtitle: `${file(v)} · added ${date(v.added)} · ${v.expires ? `expired ${date(v.expires)}` : "no expiry"}`,
+    title: `Replaced by ${v.replacedBy}, ${day(v.replacedAt, y)}`,
+    subtitle: `${file(v, y)} · added ${day(v.added, y)} · ${v.expires ? `expired ${day(v.expires, y)}` : "no expiry"}`,
     buttons: [view(v)],
   })),
 });
 
-const acted = (h: Held | null, buttons: Block[]) => {
-  if (h?.earlier.length) return { blocks: [{ type: "card" as const, id: `acts-${h.id}`, buttons }, earlier(h)] };
+const acted = (h: Held | null, buttons: Block[], y: number) => {
+  if (h?.earlier.length) return { blocks: [{ type: "card" as const, id: `acts-${h.id}`, buttons }, earlier(h, y)] };
   return buttons.length ? { buttons } : {};
 };
 
@@ -108,32 +112,30 @@ const writes = (s: SeatDocuments, n: Needed): Block[] => {
   if (!s.write) return [];
   const h = n.held;
   if (!h) return [button(`upload-${n.key}`, "Upload", "document-upload", { worker: s.worker, type: n.key }, true)];
-  return [button(`replace-${h.id}`, "Replace", "document-replace", { document: h.id }, badges[h.standing].tone === "bad")];
+  return [button(`replace-${h.id}`, "Replace", "document-replace", { document: h.id }, badge(h.standing).tone === "bad")];
 };
 
-const required = (s: SeatDocuments, n: Needed): Block => {
+const required = (s: SeatDocuments, n: Needed, y: number): Block => {
   const h = n.held;
-  const standing = h ? h.standing : "missing";
   const buttons = [...(h ? [view(h)] : []), ...writes(s, n)];
-  const none = s.write ? "No document yet." : "No document yet. Someone with the documents right can upload it.";
-  return { type: "card", id: `need-${n.key}`, title: n.type, badge: badges[standing], subtitle: h ? subtitle(h) : { text: none, tone: "bad" }, ...acted(h, buttons) };
+  const none = s.write ? "None held." : "None held. Someone with the documents right can upload it.";
+  return { type: "card", id: `need-${n.key}`, title: n.type, badge: badge(h ? h.standing : "missing"), subtitle: h ? subtitle(h, y) : { text: none, tone: "bad" }, ...acted(h, buttons, y) };
 };
 
-const other = (h: Held): Block => ({ type: "card", id: `other-${h.id}`, title: h.type, badge: badges[h.standing], subtitle: subtitle(h), ...acted(h, [view(h)]) });
+const other = (h: Held, y: number): Block => ({ type: "card", id: `other-${h.id}`, title: h.type, badge: badge(h.standing), subtitle: subtitle(h, y), ...acted(h, [view(h)], y) });
 
-const said = (n: Needed) => {
+const said = (n: Needed, y: number) => {
   const h = n.held;
-  if (!h) return `${n.type} missing`;
-  if (h.standing === "expired") return `${n.type} expired`;
-  return `${n.type} ${until[h.standing](h.expires ?? "")}`;
+  if (!h) return `${n.type} none held`;
+  return `${n.type} ${until[h.standing](h.expires ?? "", y)}`;
 };
 
-const verdict = (s: SeatDocuments) => {
-  const of = (n: Needed) => (n.held ? n.held.standing : "missing");
-  const bad = s.needed.filter((n) => badges[of(n)].tone === "bad");
-  const warn = s.needed.filter((n) => of(n) === "during");
-  if (s.chip === "not_valid") return `Not valid: ${[...bad, ...warn].map(said).join("; ")}.`;
-  if (s.chip === "expiring") return `Expires during the job: ${warn.map((n) => `${n.type} on ${day(n.held?.expires ?? "")}`).join("; ")}.`;
+const verdict = (s: SeatDocuments, y: number) => {
+  const of = (n: Needed) => judged[n.held ? n.held.standing : "missing"];
+  const bad = s.needed.filter((n) => of(n) === "not_valid");
+  const warn = s.needed.filter((n) => of(n) === "expiring");
+  if (s.chip === "not_valid") return `Not valid: ${[...bad, ...warn].map((n) => said(n, y)).join("; ")}.`;
+  if (s.chip === "expiring") return `Expires during the job: ${warn.map((n) => `${n.type} on ${day(n.held?.expires ?? "", y)}`).join("; ")}.`;
   return "Valid: every document this seat needs runs past the job's last day.";
 };
 
@@ -141,21 +143,106 @@ const verdict = (s: SeatDocuments) => {
 export const chip = (s: SeatDocuments): Block => ({ type: "row", id: s.seat, title: s.name, subtitle: s.title, badge: chips[s.chip], tap: { sheet: sheet(s) }, accessory: "chevron" });
 
 /// The seat's documents: the types it needs first, each with View and Replace or Upload when the caller may write, then the person's other documents, View only.
-export const popover = (s: SeatDocuments, c: Checked): Block => ({
-  type: "modal",
-  id: sheet(s),
-  title: `${s.name} · documents`,
-  message: `${s.title} on ${c.job}. ${verdict(s)} Checked against the job's days, ${day(c.start)} to ${day(c.end)} ${parts(c.end).y}, UTC${c.zone}.`,
-  blocks: [
-    { type: "text", id: "required-head", markdown: `**Required for this seat (${s.needed.length})**` },
-    ...s.needed.map((n) => required(s, n)),
-    { type: "text", id: "other-head", markdown: `**Other documents (${s.other.length})**` },
-    ...s.other.map(other),
-  ],
-  cancel: "Close",
-});
+export const popover = (s: SeatDocuments, c: Checked): Block => {
+  const y = parts(c.start).y;
+  return {
+    type: "modal",
+    id: sheet(s),
+    title: `${s.name} · documents`,
+    message: `${s.title} on ${c.job}. ${verdict(s, y)} Checked against the job's days, ${jobDays(c.start, c.end)}, UTC${c.zone}.`,
+    blocks: [
+      { type: "text", id: "required-head", markdown: `**Required for this seat (${s.needed.length})**` },
+      ...s.needed.map((n) => required(s, n, y)),
+      { type: "text", id: "other-head", markdown: `**Other documents (${s.other.length})**` },
+      ...s.other.map((h) => other(h, y)),
+    ],
+    cancel: "Close",
+  };
+};
 
-const days = (start: Day, end: Day) => `${day(start)} to ${day(end)}`;
+const of = (r: Required, title: string) => r.needs.filter((n) => n.title === title).map((n) => n.type);
+
+const named = (r: Required, keys: string[]) => keys.map((k) => r.types.find((t) => t.key === k)?.name ?? k).join(", ");
+
+const titled = (r: Required) => [...new Set([...r.titles, ...r.needs.map((n) => n.title).filter(Boolean)])];
+
+const ON_TOP = "on top of every seat's";
+
+/// The job panel's Required documents: what every seat needs, each seat title's types on top, the rest folded into one line.
+export const requiredSection = (r: Required): Block => {
+  const titles = titled(r);
+  const own = titles.filter((t) => of(r, t).length);
+  const bare = titles.filter((t) => !of(r, t).length);
+  const any = r.needs.length > 0;
+  const every = of(r, "");
+  return {
+    type: "section",
+    id: "required",
+    header: "Required documents",
+    blocks: [
+      ...(any
+        ? [
+            {
+              type: "list" as const,
+              id: "required-rows",
+              rows: [
+                { type: "row" as const, id: "req-all", title: "Every seat", value: every.length ? named(r, every) : "nothing" },
+                ...own.map((t) => ({ type: "row" as const, id: `req-${t}`, title: t, subtitle: ON_TOP, value: named(r, of(r, t)) })),
+                ...(bare.length ? [{ type: "row" as const, id: "req-bare", title: bare.join(", "), value: "nothing more" }] : []),
+              ],
+            },
+            { type: "text" as const, id: "required-note", markdown: "A seat needs every seat's types and its own title's. The chips below judge each seat on them." },
+          ]
+        : [{ type: "text" as const, id: "required-none", markdown: "This job requires no documents, so every seat reads valid. Set some to have the crew's papers checked against the job's days." }]),
+      ...(r.write ? [{ type: "button" as const, id: "required-edit", label: "Set required documents", tap: { sheet: "required-box" }, ...(any ? {} : { style: "primary" as const }) }] : []),
+    ],
+  };
+};
+
+const slug = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
+
+const choose = (r: Required, title: string, offered: string[]): Block[] => {
+  const picked = of(r, title);
+  const shown = r.types.filter((t) => (t.retired ? picked.includes(t.key) : offered.includes(t.key) || picked.includes(t.key)));
+  const id = title ? `title-${slug(title)}` : "every";
+  return [
+    { type: "text", id: `${id}-head`, markdown: title ? `**${title}** · ${ON_TOP}` : "**Every seat**" },
+    {
+      type: "chips",
+      id,
+      name: title ? `title:${title}` : "every",
+      multi: true,
+      options: shown.map((t) => {
+        const name = t.retired ? `${t.name} (retired)` : t.name;
+        return { value: t.key, label: picked.includes(t.key) ? `✓ ${name}` : name };
+      }),
+      selected: picked,
+    },
+  ];
+};
+
+/// The box that sets a job's required types: every seat's chips, then each seat title's, those needing nothing more folded; Save sends `require` with the job's id.
+export const requiredBox = (job: { id: string; title: string }, r: Required): Block => {
+  const live = r.types.filter((t) => !t.retired).map((t) => t.key);
+  const every = of(r, "");
+  const beyond = live.filter((k) => !every.includes(k));
+  const titles = titled(r);
+  const bare = titles.filter((t) => !of(r, t).length);
+  return {
+    type: "modal",
+    id: "required-box",
+    title: `Required documents · ${job.title}`,
+    message: "Pick the types every seat needs, then what a seat title needs on top. Saving replaces the job's whole set. It never stops anyone being assigned.",
+    blocks: [
+      ...choose(r, "", live),
+      ...titles.filter((t) => of(r, t).length).flatMap((t) => choose(r, t, beyond)),
+      ...(bare.length ? [{ type: "card" as const, id: "bare-titles", fold: { line: `${bare.join(", ")} · nothing more` }, blocks: bare.flatMap((t) => choose(r, t, beyond)) }] : []),
+    ],
+    ok: "Save",
+    done: { label: "Save", action: "require", values: { job: job.id } },
+    cancel: "Cancel",
+  };
+};
 
 const a = (title: string) => `${/^[aeiou]/i.test(title) ? "an" : "a"} ${title}`;
 
@@ -163,17 +250,17 @@ const and = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(
 
 const worst: Record<Reason["standing"], number> = { missing: 0, expired: 1, before: 2, during: 3 };
 
-const why = (r: Reason) => {
+const why = (r: Reason, y: number) => {
   if (r.standing === "missing") return `✕ ${r.type} missing`;
-  if (r.standing === "expired") return `✕ ${r.type} expired ${day(r.expires ?? "")}`;
-  if (r.standing === "before") return `✕ ${r.type} expires ${day(r.expires ?? "")}, before the job`;
-  return `⚠ ${r.type} expires ${day(r.expires ?? "")}, during the job`;
+  if (r.standing === "expired") return `✕ ${r.type} expired ${day(r.expires ?? "", y)}`;
+  if (r.standing === "before") return `✕ ${r.type} expires ${day(r.expires ?? "", y)}, before the job`;
+  return `⚠ ${r.type} expires ${day(r.expires ?? "", y)}, during the job`;
 };
 
 const order: Record<Chip, number> = { valid: 0, expiring: 1, not_valid: 2 };
 
-const pick = (s: OpenSeat, c: Candidate): Block => {
-  const told = [...[...c.reasons].sort((x, y) => worst[x.standing] - worst[y.standing]).map(why), ...(c.booked ? [`**Booked** on ${c.booked.title}, ${days(c.booked.start, c.booked.end)}`] : [])];
+const pick = (s: OpenSeat, c: Candidate, y: number): Block => {
+  const told = [...[...c.reasons].sort((x, y) => worst[x.standing] - worst[y.standing]).map((r) => why(r, y)), ...(c.booked ? [`**Booked** on ${c.booked.title}, ${jobDays(c.booked.start, c.booked.end)}`] : [])];
   return {
     type: "card",
     id: `pick-${c.worker}`,
@@ -191,12 +278,12 @@ export const open = (s: OpenSeat): Block => ({ type: "row", id: s.seat, title: "
 /// Who could fill an open seat: each person with the chip the seat would show, their failing documents and any booking on the job's days, valid first; seating is never blocked.
 export const picker = (s: OpenSeat, c: Omit<Checked, "zone"> & { org: string | null }): Block => {
   const needs = s.needs.length ? `needs ${and(s.needs)}` : "needs no documents";
-  const head = { type: "modal" as const, id: `assign-${s.seat}`, title: `Seat ${a(s.title)} · ${c.job}`, message: `${a(s.title).replace(/^a/, "A")} here ${needs}. Each person is judged on the job's days, ${days(c.start, c.end)}. Anyone can be seated: the chip informs, it never blocks.` };
+  const head = { type: "modal" as const, id: `assign-${s.seat}`, title: `Seat ${a(s.title)} · ${c.job}`, message: `${a(s.title).replace(/^a/, "A")} here ${needs}. Each person is judged on the job's days, ${jobDays(c.start, c.end)}. Anyone can be seated: the chip informs, it never blocks.` };
   if (!s.candidates.length) {
     const who = c.org ? `Everyone else in ${c.org}` : "Everyone else";
     return { ...head, blocks: [{ type: "text", id: "no-one", markdown: `**No one is left to seat.** ${who} is already seated on ${c.job}. Add people in Crew and equipment.` }], ok: "Close" };
   }
-  const rows = [...s.candidates].sort((x, y) => order[x.chip] - order[y.chip] || Number(!!x.booked) - Number(!!y.booked) || x.name.localeCompare(y.name)).map((p) => pick(s, p));
+  const rows = [...s.candidates].sort((x, y) => order[x.chip] - order[y.chip] || Number(!!x.booked) - Number(!!y.booked) || x.name.localeCompare(y.name)).map((p) => pick(s, p, parts(c.start).y));
   return {
     ...head,
     blocks: [

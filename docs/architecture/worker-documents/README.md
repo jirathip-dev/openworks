@@ -14,11 +14,12 @@ Open questions: three. (1) Is "documents" a right of its own, held by Owner and 
 
 ## How the code reads afterwards
 
-A host, a test or the web client calls ten operations under `/documents`. Bodies are lines, as everywhere in openworks.
+A host, a test or the web client calls twelve operations under `/documents`. Bodies are lines, as everywhere in openworks.
 
 | Call | Body | Needs | Answers |
 |---|---|---|---|
-| `/documents/type-save` | `first_aid`, `First aid`, `1` | settings | the key |
+| `/documents/type-save` | `first_aid`, `First aid`, `1` | documents | the key |
+| `/documents/type-retire`, `/documents/type-restore` | `first_aid` | documents | the key |
 | `/documents/require` | `j1`, then a title, a tab and a type a line (an empty title is every seat) | write, on the job | the job's id |
 | `/documents/upload` | `w1`, `first_aid`, `2027-03-10`, `card.pdf`, the content | documents | `d1` |
 | `/documents/replace` | `d1`, `2029-03-10`, `card-2027.pdf`, the content | documents | `d2` |

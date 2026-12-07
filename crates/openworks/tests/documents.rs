@@ -7,14 +7,13 @@
 )]
 
 mod memory;
-#[expect(dead_code, reason = "a document row is never changed")]
 mod table;
 
 use memory::{T0, ok, send};
 use openworks::{Openworks, Request, Response};
 use openworks_core::{Fail, Row, Tx, Value};
 use openworks_db::{attachments, document_types, jobs, orgs, required_documents, seats, worker_documents, workers};
-use table::{Trail, select, text};
+use table::{Trail, change, select, text};
 
 #[derive(Clone, Default)]
 struct Store {
@@ -236,20 +235,41 @@ impl Store {
     }
 }
 
+impl Store {
+    fn typed(&mut self, sql: &str, p: &[Value]) -> Option<Vec<Row>> {
+        Some(match sql {
+            document_types::SAVE => {
+                let kept = self.types.iter().find(|row| row[..2] == p[..2]);
+                let retired = kept.map_or(Value::Null, |row| row[4].clone());
+                self.types.retain(|row| row[..2] != p[..2]);
+                self.types.push([p, &[retired]].concat());
+                Vec::new()
+            }
+            document_types::RETIRE => change(
+                &mut self.types,
+                |row| row[..2] == p[..2],
+                |row| {
+                    if row[4] == Value::Null {
+                        row[4] = p[2].clone();
+                    }
+                },
+            ),
+            document_types::RESTORE => change(&mut self.types, |row| row[..2] == p[..2], |row| row[4] = Value::Null),
+            document_types::GET => select(&self.types, |row| row[..2] == p[..2]),
+            document_types::LIST => select(&self.types, |row| row[0] == p[0]),
+            _ => return None,
+        })
+    }
+}
+
 impl Tx for Store {
     fn run(&mut self, sql: &'static str, p: &[Value]) -> Result<Vec<Row>, Fail> {
         let rows = self.trail.run(sql, p).or_else(|| fixed(sql, p));
-        if let Some(rows) = rows.or_else(|| self.imports(sql, p)).or_else(|| self.seated(sql, p)) {
+        let rows = rows.or_else(|| self.imports(sql, p)).or_else(|| self.seated(sql, p));
+        if let Some(rows) = rows.or_else(|| self.typed(sql, p)) {
             return Ok(rows);
         }
         Ok(match sql {
-            document_types::SAVE => {
-                self.types.retain(|row| row[..2] != p[..2]);
-                self.types.push(p.to_vec());
-                Vec::new()
-            }
-            document_types::GET => select(&self.types, |row| row[..2] == p[..2]),
-            document_types::LIST => select(&self.types, |row| row[0] == p[0]),
             required_documents::CLEAR => {
                 self.required.retain(|row| row[..2] != p[..2]);
                 Vec::new()
@@ -572,6 +592,52 @@ fn the_requirements_read_counts_each_job_s_seated_not_valid_and_expiring_seats()
     assert_eq!(ok(post("2026-03-01\n2026-03-31")), format!("[{}]", march.join(",")));
     assert_eq!(ok(post("2026-03-21\n2026-03-31")), format!("[{}]", march[2]));
     assert_eq!(post("2026-03-31\n2026-03-01").status, 400);
+}
+
+#[test]
+fn a_documents_right_holder_adds_renames_retires_and_restores_a_type_and_a_member_without_it_may_not() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, &format!("/documents/{path}"), who, body);
+    setup(&openworks);
+    let types = || ok(post("types", "viewer", ""));
+    let before = types();
+
+    for (path, body) in [
+        ("type-save", "height\nWorking at height\n3"),
+        ("type-retire", "rigging"),
+        ("type-restore", "rigging"),
+    ] {
+        refused(&post(path, "member", body), 403, "needs documents");
+    }
+    assert_eq!(types(), before);
+
+    let holder = "member:documents";
+    assert_eq!(ok(post("type-save", holder, "height\nWorking at height\n3")), "height");
+    assert_eq!(
+        ok(post("type-save", holder, "first_aid\nFirst aid kit\n1")),
+        "first_aid"
+    );
+    assert_eq!(ok(post("type-retire", holder, "rigging")), "rigging");
+    host.set_clock(DAY);
+    ok(post("type-retire", "owner", "rigging"));
+    ok(post("type-save", "owner", "rigging\nRigging gear\n2"));
+    let retired = format!(r#"{{"id":"rigging","name":"Rigging gear","sort":2,"retired_at":{T0},"ext":{{}}}}"#);
+    let listed = types();
+    assert!(listed.contains(&retired), "{listed}");
+    assert!(
+        listed.contains(r#""id":"first_aid","name":"First aid kit","sort":1,"retired_at":null"#),
+        "{listed}"
+    );
+    assert!(
+        listed.contains(r#""id":"height","name":"Working at height","sort":3,"retired_at":null"#),
+        "{listed}"
+    );
+    assert_eq!(ok(post("required", "viewer", "j1")), "\tfirst_aid\nRigger\trigging");
+
+    assert_eq!(ok(post("type-restore", holder, "rigging")), "rigging");
+    assert!(types().contains(r#""id":"rigging","name":"Rigging gear","sort":2,"retired_at":null"#));
+    assert_eq!(post("type-retire", "owner", "not_a_type").status, 404);
 }
 
 #[test]

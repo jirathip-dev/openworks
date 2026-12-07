@@ -1,4 +1,4 @@
-import type { Act, Block, SideLink } from "@jirathip-dev/blocks";
+import type { Act, Block, Lit, SideLink } from "@jirathip-dev/blocks";
 
 const links = [
   { id: "today", screen: "today", title: "Today", label: "Today", icon: "☀" },
@@ -26,7 +26,7 @@ export type Slots = Partial<Record<SlotName, Filler[]>>;
 
 export type Fill = (slot: SlotName) => Block[];
 
-export type Page = { id?: string; title?: string; actions?: Act[]; blocks: Block[] };
+export type Page = { id?: string; title?: string; actions?: Act[]; state?: Record<string, Lit>; blocks: Block[] };
 
 export type Screen = (fill: Fill, id: string | null) => Page | Promise<Page>;
 
@@ -59,6 +59,7 @@ export const frame = (at: Destination, shell: Shell, page: Page): Block => {
     id: page.id ?? d.screen,
     title: page.title ?? d.title,
     ...(page.actions?.length ? { actions: page.actions } : {}),
+    ...(page.state ? { state: page.state } : {}),
     blocks: [nav(at, shell), ...page.blocks],
   };
 };
