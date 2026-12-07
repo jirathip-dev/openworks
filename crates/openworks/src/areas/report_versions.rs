@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use openworks_core::{Call, Declaration, Fail, Fields, Mount, Reach, Record, Tx, Value, Who, Word};
 use openworks_db::reports::{
-    ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BUMP, CLEAR_HOURS, CLEAR_ISSUES, CLEAR_PHOTOS,
-    CLEAR_PROGRESS, CLEAR_WEATHER, GET, SNAPSHOT,
+    ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PLAN, ADD_PROGRESS, ADD_WEATHER, BUMP, CLEAR_HOURS, CLEAR_ISSUES,
+    CLEAR_PHOTOS, CLEAR_PLAN, CLEAR_PROGRESS, CLEAR_WEATHER, GET, PLAN_NOTE, SNAPSHOT,
 };
 use openworks_db::{jobs, versions};
 
@@ -45,7 +45,8 @@ pub const ROLLBACK: Declaration = openworks_core::write!(
     needs: Write,
     queries: [
         GET, jobs::GET, versions::GET, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP, CLEAR_HOURS, CLEAR_PROGRESS,
-        CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, ADD_HOURS, ADD_PROGRESS, ADD_WEATHER, ADD_ISSUE, ADD_PHOTO,
+        CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, CLEAR_PLAN, ADD_HOURS, ADD_PROGRESS, ADD_WEATHER, ADD_ISSUE,
+        ADD_PHOTO, ADD_PLAN, PLAN_NOTE,
     ],
     rollback,
 );
@@ -73,7 +74,14 @@ fn rollback(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
 fn restore(call: &Call, tx: &mut dyn Tx, id: &str, fields: &Fields) -> Result<(), Fail> {
     let who = call.who;
     editable(who, tx, id)?;
-    for clear in [CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS] {
+    for clear in [
+        CLEAR_HOURS,
+        CLEAR_PROGRESS,
+        CLEAR_WEATHER,
+        CLEAR_ISSUES,
+        CLEAR_PHOTOS,
+        CLEAR_PLAN,
+    ] {
         tx.run(clear, &[org(who), text(id)])?;
     }
     for (keys, hours) in fields.rows("hours") {
@@ -115,7 +123,20 @@ fn restore(call: &Call, tx: &mut dyn Tx, id: &str, fields: &Fields) -> Result<()
         };
         tx.run(ADD_PHOTO, &[org(who), text(file), text(id), text(task)])?;
     }
+    plan(who, tx, id, fields)?;
     weather(who, tx, id, fields)
+}
+
+fn plan(who: &Who, tx: &mut dyn Tx, id: &str, fields: &Fields) -> Result<(), Fail> {
+    for (keys, note) in fields.rows("plan") {
+        let [task] = keys.as_slice() else {
+            return Err(broken("plan"));
+        };
+        tx.run(ADD_PLAN, &[org(who), text(id), text(task), text(note)])?;
+    }
+    let note = fields.at(&["plan_note"]).unwrap_or_default();
+    tx.run(PLAN_NOTE, &[org(who), text(id), text(note)])?;
+    Ok(())
 }
 
 fn weather(who: &Who, tx: &mut dyn Tx, id: &str, fields: &Fields) -> Result<(), Fail> {

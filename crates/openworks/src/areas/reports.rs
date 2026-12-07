@@ -5,7 +5,7 @@ use openworks_core::{
 };
 use openworks_db::reports::{
     ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BUMP, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES,
-    CLEAR_PHOTOS, CLEAR_PROGRESS, CLEAR_WEATHER, DISCARD as DISCARD_SQL, FIND, GET, HOURS as HOURS_SQL,
+    CLEAR_PHOTOS, CLEAR_PLAN, CLEAR_PROGRESS, CLEAR_WEATHER, DISCARD as DISCARD_SQL, FIND, GET, HOURS as HOURS_SQL,
     ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL, MOVE, PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, SNAPSHOT,
     WEATHER as WEATHER_SQL,
 };
@@ -175,19 +175,27 @@ pub const RESTORE: Declaration = openworks_core::write!(
     restore,
 );
 
-/// Deletes the draft report with the body's id with its hours, progress, weather, issues and photos; the photos' files stay; answers its id.
+/// Deletes the draft report with the body's id with its hours, progress, weather, issues, photos and plan; the photos' files stay; answers its id.
 pub const DISCARD: Declaration = openworks_core::write!(
     "discard",
     needs: Write,
     queries: [
-        GET, jobs::GET, CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, DISCARD_SQL,
+        GET, jobs::GET, CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, CLEAR_PLAN, DISCARD_SQL,
         versions::FORGET,
     ],
     discard,
 )
 .by_hand();
 
-const FIELDS: [&str; 6] = ["job_id", "day", "number", "status", "version", "void_reason"];
+const FIELDS: [&str; 7] = [
+    "job_id",
+    "day",
+    "number",
+    "status",
+    "version",
+    "void_reason",
+    "plan_note",
+];
 
 const JOB: usize = 1;
 const STATUS: usize = 4;
@@ -427,7 +435,7 @@ fn moved(call: &Call, tx: &mut dyn Tx, id: &str, word: Word, step: ReportStep, r
     Ok(id.to_owned())
 }
 
-fn edited(
+pub(crate) fn edited(
     call: &Call,
     tx: &mut dyn Tx,
     set: fn(&Who, &mut dyn Tx, &str, &str) -> Result<(), Fail>,
@@ -448,7 +456,14 @@ fn discard(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             from.name()
         )));
     }
-    for clear in [CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS] {
+    for clear in [
+        CLEAR_HOURS,
+        CLEAR_PROGRESS,
+        CLEAR_WEATHER,
+        CLEAR_ISSUES,
+        CLEAR_PHOTOS,
+        CLEAR_PLAN,
+    ] {
         tx.run(clear, &[org(who), text(id)])?;
     }
     tx.run(versions::FORGET, &[org(who), text(KEPT.record), text(id)])?;
@@ -477,7 +492,7 @@ pub(crate) fn editable(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<String, F
     Ok(plain(row.get(JOB)))
 }
 
-fn on_job(who: &Who, tx: &mut dyn Tx, task: &str, job_id: &str) -> Result<(), Fail> {
+pub(crate) fn on_job(who: &Who, tx: &mut dyn Tx, task: &str, job_id: &str) -> Result<(), Fail> {
     let row = crate::tasks::task(who, tx, task)?;
     if plain(row.get(crate::tasks::JOB_ID)) == job_id {
         Ok(())

@@ -14,6 +14,10 @@ export type Photo = { id: string; name: string; src: string };
 
 export type Earlier = { id: string; day: string; job: string; status: Decided };
 
+export type PlanTask = { id: string; name: string; starts: string | null; ends: string | null; planned: string; note: string | null };
+
+export type TomorrowPlan = { tasks: PlanTask[]; note: string };
+
 export type DailyReport = {
   jobs: string[];
   job: string | null;
@@ -26,6 +30,7 @@ export type DailyReport = {
   issues: string;
   safe: boolean;
   earlier: Earlier[];
+  plan?: TomorrowPlan;
 };
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -51,6 +56,37 @@ const earlier = (rows: Earlier[]): Block => ({
     ...(rows.length ? [] : [{ type: "text", id: "earlier-none", markdown: "Reports you send appear here." } as const]),
   ],
   side: true,
+});
+
+const when = (t: PlanTask, day: string) => {
+  if (!t.starts || !t.ends) return t.planned;
+  return t.starts > day ? `${t.planned} · ${dated(t.starts)}` : `${t.planned} · planned ${dated(t.starts)} to ${dated(t.ends)}`;
+};
+
+const task = (t: PlanTask, day: string): Block => ({
+  type: "config",
+  id: `plan-${t.id}`,
+  action: "save-plan",
+  fields: [
+    { type: "toggle", as: "check", name: `plan-${t.id}`, label: t.name, doc: when(t, day), value: t.note !== null },
+    { type: "text", name: `note-${t.id}`, label: "Note", placeholder: "Note for this task (optional)", value: t.note ?? "", show: { get: `plan-${t.id}` } },
+  ],
+});
+
+const tomorrow = (p: TomorrowPlan, day: string): Block => ({
+  type: "section",
+  id: "tomorrow",
+  header: "Tomorrow plan",
+  footer: `Tick the job's tasks to work next. Planned counts from this report's work day, ${dated(day)}.`,
+  blocks: [
+    {
+      type: "section",
+      id: "plan-tasks",
+      header: "Tasks to work next",
+      blocks: p.tasks.length ? p.tasks.map((t) => task(t, day)) : [{ type: "text", id: "plan-none", markdown: "This job has no tasks yet; add them in the planner." }],
+    },
+    { type: "form", id: "plan-note", action: "save-plan", fields: [{ type: "text", name: "plan-note", label: "Note for the plan", placeholder: "Anything the crew should know for the plan", value: p.note }] },
+  ],
 });
 
 export const report = (r: DailyReport, fill: Fill): Page => ({
@@ -91,6 +127,7 @@ export const report = (r: DailyReport, fill: Fill): Page => ({
         { type: "toggle", name: "safe", label: "Site left safe", value: r.safe },
       ],
     },
+    ...(r.plan ? [tomorrow(r.plan, r.day)] : []),
     { type: "button", id: "send", label: "Send for approval", action: "send-report", style: "primary" },
     ...fill("pack-report"),
     earlier(r.earlier),

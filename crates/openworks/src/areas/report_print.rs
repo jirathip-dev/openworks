@@ -1,19 +1,19 @@
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Row, Tx, Value, Word};
-use openworks_db::jobs;
 use openworks_db::reports::{
-    GET, ISSUES as ISSUES_SQL, PHOTOS as PHOTOS_SQL, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER as WEATHER_SQL,
+    GET, ISSUES as ISSUES_SQL, PHOTOS as PHOTOS_SQL, PLAN, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER as WEATHER_SQL,
 };
+use openworks_db::{jobs, tasks};
 
 use crate::clients::org;
 use crate::jobs::job;
 use crate::projects::{plain, text};
 use crate::reports::report;
 
-/// Prints the report with the body's id as plain text from its template: its day, status, hours, progress, weather, issues and photos.
+/// Prints the report with the body's id as plain text from its template: its day, status, hours, progress, weather, issues, photos and its plan for the next days.
 pub const PRINT: Declaration = openworks_core::read!(
     "print",
     needs: Read,
-    queries: [GET, jobs::GET, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER_SQL, ISSUES_SQL, PHOTOS_SQL],
+    queries: [GET, jobs::GET, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER_SQL, ISSUES_SQL, PHOTOS_SQL, tasks::LIST, PLAN],
     print,
 );
 
@@ -78,6 +78,10 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         ("weather", Field::List(weather)),
         ("issues", Field::List(issues)),
         ("photos", Field::List(photos)),
+        (
+            "tomorrow",
+            Field::List(crate::report_plan::printed(who, tx, &row, &job)?),
+        ),
     ];
     render(TEMPLATE, &fields)
 }
@@ -138,7 +142,7 @@ pub(crate) fn shown(value: Option<&Value>) -> String {
     }
 }
 
-fn int(value: Option<&Value>) -> i64 {
+pub(crate) fn int(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Int(int)) => *int,
         _ => 0,

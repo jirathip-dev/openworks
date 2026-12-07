@@ -67,3 +67,55 @@ test("a host's own report screen wins over the default", async () => {
   const got = await drawn({ read: { reports: () => filled }, screens: { reports: () => ({ blocks: [] }) } });
   assert.deepEqual(got.blocks?.map((b) => b.id), ["nav"]);
 });
+
+const planned: DailyReport = {
+  ...filled,
+  plan: {
+    tasks: [
+      { id: "t1", name: "Fix frames, north wall", starts: "2026-11-29", ends: "2026-11-30", planned: "2 days late", note: "Two frames left." },
+      { id: "t2", name: "Board, north wall", starts: "2026-12-02", ends: "2026-12-03", planned: "Tomorrow", note: "" },
+      { id: "t3", name: "Fit doors, Bay 4", starts: "2026-12-07", ends: "2026-12-08", planned: "In 6 days", note: null },
+    ],
+    note: "Crane booked 08:00 to 10:00.",
+  },
+};
+const tomorrow = async (r: DailyReport) => {
+  const plan = (await drawn({ read: { reports: () => r } })).blocks?.find((b) => b.id === "tomorrow");
+  if (plan?.type !== "section") throw new Error("no Tomorrow plan section");
+  return plan;
+};
+
+test("each planned task's note is drawn inside its task and the plan's note apart under the list", async () => {
+  const plan = await tomorrow(planned);
+  assert.deepEqual(plan.blocks.map((b) => b.id), ["plan-tasks", "plan-note"]);
+  const [tasks, note] = plan.blocks;
+  if (tasks.type !== "section" || note.type !== "form") throw new Error("the plan is not a task list and a note");
+  assert.deepEqual(
+    tasks.blocks.map((b) => (b.type === "config" ? b.fields.map((f) => [f.name, "value" in f ? f.value : undefined, f.show ?? null]) : b.type)),
+    [
+      [["plan-t1", true, null], ["note-t1", "Two frames left.", { get: "plan-t1" }]],
+      [["plan-t2", true, null], ["note-t2", "", { get: "plan-t2" }]],
+      [["plan-t3", false, null], ["note-t3", "", { get: "plan-t3" }]],
+    ],
+  );
+  assert.deepEqual(note.fields.map((f) => [f.name, "value" in f ? f.value : undefined]), [["plan-note", "Crane booked 08:00 to 10:00."]]);
+});
+
+test("a planned task shows when it is planned from the report's work day with its days", async () => {
+  const plan = await tomorrow(planned);
+  const tasks = plan.blocks[0];
+  if (tasks.type !== "section") throw new Error("no task list");
+  assert.deepEqual(
+    tasks.blocks.map((b) => (b.type === "config" ? b.fields[0].doc : null)),
+    ["2 days late · planned Sun 29 Nov to Mon 30 Nov", "Tomorrow · Wed 2 Dec", "In 6 days · Mon 7 Dec"],
+  );
+  assert.equal(plan.footer, "Tick the job's tasks to work next. Planned counts from this report's work day, Tue 1 Dec.");
+});
+
+test("a job with no tasks says so in place of the list, and a report with no plan draws none", async () => {
+  const plan = await tomorrow({ ...filled, plan: { tasks: [], note: "" } });
+  const tasks = plan.blocks[0];
+  assert.deepEqual(tasks.type === "section" ? tasks.blocks : null, [{ type: "text", id: "plan-none", markdown: "This job has no tasks yet; add them in the planner." }]);
+  const got = await drawn({ read: { reports: () => filled } });
+  assert.equal(got.blocks?.some((b) => b.id === "tomorrow"), false);
+});

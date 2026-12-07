@@ -100,6 +100,44 @@ impl Date {
         };
         (1..=last).contains(&day).then_some(Self { year, month, day })
     }
+
+    /// The first day of 1970, which `epoch_day` counts from.
+    pub const EPOCH: Self = Self {
+        year: 1970,
+        month: 1,
+        day: 1,
+    };
+
+    /// The days from `EPOCH` to this day, negative before it.
+    pub fn epoch_day(self) -> i64 {
+        let (month, day) = (i64::from(self.month), i64::from(self.day));
+        let year = i64::from(self.year) - i64::from(month <= 2);
+        let of_era = year.rem_euclid(400);
+        let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+        let of_era_day = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+        year.div_euclid(400) * 146_097 + of_era_day - 719_468
+    }
+
+    /// The day `days` after this one, before it when negative, if it falls in a year up to 9999.
+    pub fn plus(self, days: i64) -> Option<Self> {
+        let shifted = self.epoch_day() + days + 719_468;
+        let of_era = shifted.rem_euclid(146_097);
+        let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+        let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let shifted_month = (5 * of_year + 2) / 153;
+        let day = of_year - (153 * shifted_month + 2) / 5 + 1;
+        let month = if shifted_month < 10 {
+            shifted_month + 3
+        } else {
+            shifted_month - 9
+        };
+        let year = year_of_era + shifted.div_euclid(146_097) * 400 + i64::from(month <= 2);
+        Some(Self {
+            year: u16::try_from(year).ok().filter(|year| *year <= 9999)?,
+            month: u8::try_from(month).ok()?,
+            day: u8::try_from(day).ok()?,
+        })
+    }
 }
 
 impl fmt::Display for Date {

@@ -16,6 +16,7 @@ pub struct Store {
     pub weather: Vec<Row>,
     pub issues: Vec<Row>,
     pub photos: Vec<Row>,
+    pub plan: Vec<Row>,
     pub files: Vec<Row>,
     pub archived: Vec<Value>,
     pub last: i64,
@@ -83,7 +84,7 @@ impl Store {
             reports::FIND => select(&self.reports, |r| r[0] == p[0] && r[2] == p[1] && r[3] == p[2]),
             reports::ADD => {
                 self.reports
-                    .push([p, &[text("draft"), Value::Int(1), Value::Null]].concat());
+                    .push([p, &[text("draft"), Value::Int(1), Value::Null, text("")]].concat());
                 Vec::new()
             }
             reports::BUMP => self
@@ -97,6 +98,7 @@ impl Store {
                 .into_iter()
                 .collect(),
             reports::SNAPSHOT => self.snapshot(p),
+            reports::PLAN | reports::CLEAR_PLAN | reports::ADD_PLAN | reports::PLAN_NOTE => self.plan_rows(sql, p),
             reports::MOVE => change(
                 &mut self.reports,
                 |r| r[..2] == p[..2] && r[5] == p[3],
@@ -177,7 +179,28 @@ impl Store {
         for f in self.photos.iter().filter(|f| f[0] == p[0] && f[2] == p[1]) {
             rows.push(field(&[text("photos"), f[1].clone()], &f[3]));
         }
+        for t in self.plan.iter().filter(|t| t[..2] == p[..2]) {
+            rows.push(field(&[text("plan"), t[2].clone()], &t[3]));
+        }
+        for r in self.reports.iter().filter(|r| r[..2] == p[..2] && r[8] != text("")) {
+            rows.push(field(&[text("plan_note")], &r[8]));
+        }
         rows
+    }
+
+    fn plan_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
+        match sql {
+            reports::PLAN => of(&self.plan, p),
+            reports::CLEAR_PLAN => {
+                self.plan.retain(|t| t[..2] != p[..2]);
+                Vec::new()
+            }
+            reports::ADD_PLAN => {
+                self.plan.push(p.to_vec());
+                Vec::new()
+            }
+            _ => change(&mut self.reports, |r| r[..2] == p[..2], |r| r[8] = p[2].clone()),
+        }
     }
 
     fn printed_hours(&self, p: &[Value]) -> Vec<Row> {
@@ -259,13 +282,45 @@ impl Store {
     }
 }
 
+fn job_row(id: &Value, status: &str) -> Row {
+    let unset = Value::Null;
+    vec![
+        id.clone(),
+        text("p1"),
+        text("J-1"),
+        text(status),
+        unset.clone(),
+        unset.clone(),
+        unset,
+        text("2026-01-01"),
+    ]
+}
+
+fn task_row(id: &str, name: &str, offset: i64, days: i64, sort: i64) -> Row {
+    let unset = Value::Null;
+    vec![
+        text(id),
+        text("j1"),
+        text(""),
+        text(name),
+        unset.clone(),
+        Value::Int(offset),
+        Value::Int(days),
+        unset.clone(),
+        unset.clone(),
+        Value::Int(sort),
+        text(""),
+        unset,
+    ]
+}
+
 impl Tx for Store {
     fn run(&mut self, sql: &'static str, p: &[Value]) -> Result<Vec<Row>, Fail> {
         if let Some(rows) = self.trail.run(sql, p).or_else(|| self.versions.run(sql, p)) {
             return Ok(rows);
         }
         let known = |ids: &[&str]| p[0] == text("o1") && ids.iter().any(|id| p[1] == text(id));
-        let job = |status: &str| vec![vec![p[1].clone(), text("p1"), text("J-1"), text(status)]];
+        let job = |status: &str| vec![job_row(&p[1], status)];
         let task = |job: &str| vec![vec![p[1].clone(), text(job)]];
         Ok(match sql {
             jobs::GET if known(&["j1", "j2"]) => job("open"),
@@ -273,6 +328,7 @@ impl Tx for Store {
             workers::GET if known(&["ada", "bo"]) => vec![vec![p[1].clone()]],
             tasks::GET if known(&["t1", "t2"]) => task("j1"),
             tasks::GET if known(&["t9"]) => task("j2"),
+            tasks::LIST if known(&["j1"]) => vec![task_row("t1", "Dig", 0, 3, 1), task_row("t2", "Pour", 5, 2, 2)],
             tasks::ARCHIVE => {
                 self.archived.push(p[1].clone());
                 vec![vec![p[1].clone()]]

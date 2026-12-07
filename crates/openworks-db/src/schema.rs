@@ -101,7 +101,7 @@ tables! {
     "seats": ["seat_id", "job_id", "title", "worker_id", "number"],
     "seat_days": ["seat_id", "day"],
     "hour_kinds": ["kind_key", "name", "sort"],
-    "daily_reports": ["report_id", "job_id", "day", "number", "status", "version", "void_reason"],
+    "daily_reports": ["report_id", "job_id", "day", "number", "status", "version", "void_reason", "plan_note"],
     "report_hours": ["report_id", "worker_id", "task_id", "kind_key", "hours", "starts", "ends", "break_minutes"],
     "report_progress": ["report_id", "task_id", "percent"],
     "report_weather": ["report_id", "starts", "ends", "condition"],
@@ -114,4 +114,5 @@ tables! {
     "delivery_photos": ["attachment_id", "delivery_id"],
     "notifications": ["item_id", "person_id", "kind", "cause", "what", "why", "link", "at", "read_at", "resolved_at"],
     "record_versions": ["record", "record_id", "number", "person_id", "operation", "at", "restores", "fields"],
+    "report_plan": ["report_id", "task_id", "note"],
 }

@@ -18,4 +18,9 @@ Issues
 {{/issues}}
 Photos
 {{#photos}}{{name}}, {{size}} bytes
-{{/photos}}
+{{/photos}}{{#tomorrow}}
+Tomorrow plan
+Activity | Planned | Notes
+{{#plan}}{{activity}} | {{planned}} | {{notes}}
+{{/plan}}{{#noted}}Note: {{plan_note}}
+{{/noted}}{{/tomorrow}}

@@ -238,6 +238,13 @@ fn seed_and_run(store: &Store, org: &Value) -> (Vec<Row>, Vec<Vec<Row>>) {
             ran.push(tx.run(reports::MOVE, &reopen)?);
             ran.push(tx.run(reports::MOVE, &void)?);
             ran.push(tx.run(reports::GET, &report("r5"))?);
+            ran.push(tx.run(
+                reports::ADD_PLAN,
+                &[org.clone(), text("r6"), text("t2"), text("Boards at gate B")],
+            )?);
+            ran.push(tx.run(reports::PLAN_NOTE, &[org.clone(), text("r6"), text("Crane at 08:00")])?);
+            ran.push(tx.run(reports::PLAN, &report("r6"))?);
+            ran.push(tx.run(reports::GET, &report("r6"))?);
             Ok(())
         })
         .unwrap();
@@ -269,6 +276,17 @@ fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
         text("voided"),
         Value::Int(2),
         text("Wrong day"),
+        text(""),
+    ]];
+    let planned = vec![vec![
+        text("r6"),
+        text("j1"),
+        text("2026-01-06"),
+        text("R-1"),
+        text("draft"),
+        Value::Int(2),
+        Value::Null,
+        text("Crane at 08:00"),
     ]];
     let bumped = vec![vec![Value::Int(2)]];
     assert_eq!(
@@ -288,6 +306,10 @@ fn assert_ran(summed: &[Row], ran: &[Vec<Row>]) {
             id("r5"),
             id("r5"),
             reason,
+            Vec::new(),
+            Vec::new(),
+            vec![vec![text("t2"), text("Boards at gate B")]],
+            planned,
         ]
     );
 }

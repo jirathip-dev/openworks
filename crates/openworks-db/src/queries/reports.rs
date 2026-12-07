@@ -7,11 +7,11 @@ pub const KIND: &str = "select kind_key from works.hour_kinds where org_id = $1 
 /// Adds an hour kind by key, or changes its name and sort.
 pub const KIND_SAVE: &str = "insert into works.hour_kinds (org_id, kind_key, name, sort) values ($1, $2, $3, $4) on conflict (org_id, kind_key) do update set name = excluded.name, sort = excluded.sort";
 
-/// Lists a job's reports by day: id, job, day, number, status, version and why it was voided.
-pub const LIST: &str = "select report_id, job_id, day, number, status, version, void_reason from works.daily_reports where org_id = $1 and job_id = $2 order by day";
+/// Lists a job's reports by day: id, job, day, number, status, version, why it was voided and the note for its plan.
+pub const LIST: &str = "select report_id, job_id, day, number, status, version, void_reason, plan_note from works.daily_reports where org_id = $1 and job_id = $2 order by day";
 
 /// Reads one report, with the columns `LIST` reads.
-pub const GET: &str = "select report_id, job_id, day, number, status, version, void_reason from works.daily_reports where org_id = $1 and report_id = $2";
+pub const GET: &str = "select report_id, job_id, day, number, status, version, void_reason, plan_note from works.daily_reports where org_id = $1 and report_id = $2";
 
 /// Reads the id of a job's report on a day.
 pub const FIND: &str = "select report_id from works.daily_reports where org_id = $1 and job_id = $2 and day = $3";
@@ -24,7 +24,7 @@ pub const BUMP: &str =
     "update works.daily_reports set version = version + 1 where org_id = $1 and report_id = $2 returning version";
 
 /// Reads a report's fields: a name, up to three keys and a value a row.
-pub const SNAPSHOT: &str = "select 'status', cast(null as text), cast(null as text), cast(null as text), status from works.daily_reports where org_id = $1 and report_id = $2 union all select 'void_reason', null, null, null, void_reason from works.daily_reports where org_id = $1 and report_id = $2 and void_reason is not null union all select 'hours', worker_id, task_id, kind_key, cast(hours as text) from works.report_hours where org_id = $1 and report_id = $2 union all select 'starts', worker_id, task_id, kind_key, starts from works.report_hours where org_id = $1 and report_id = $2 and starts is not null union all select 'ends', worker_id, task_id, kind_key, ends from works.report_hours where org_id = $1 and report_id = $2 and ends is not null union all select 'break', worker_id, task_id, kind_key, cast(break_minutes as text) from works.report_hours where org_id = $1 and report_id = $2 and break_minutes <> 0 union all select 'progress', task_id, null, null, cast(percent as text) from works.report_progress where org_id = $1 and report_id = $2 union all select 'weather', starts, 'ends', null, ends from works.report_weather where org_id = $1 and report_id = $2 union all select 'weather', starts, 'condition', null, condition from works.report_weather where org_id = $1 and report_id = $2 union all select 'issues', cast(line as text), null, null, body from works.report_issues where org_id = $1 and report_id = $2 union all select 'photos', attachment_id, null, null, task_id from works.report_photos where org_id = $1 and report_id = $2";
+pub const SNAPSHOT: &str = "select 'status', cast(null as text), cast(null as text), cast(null as text), status from works.daily_reports where org_id = $1 and report_id = $2 union all select 'void_reason', null, null, null, void_reason from works.daily_reports where org_id = $1 and report_id = $2 and void_reason is not null union all select 'hours', worker_id, task_id, kind_key, cast(hours as text) from works.report_hours where org_id = $1 and report_id = $2 union all select 'starts', worker_id, task_id, kind_key, starts from works.report_hours where org_id = $1 and report_id = $2 and starts is not null union all select 'ends', worker_id, task_id, kind_key, ends from works.report_hours where org_id = $1 and report_id = $2 and ends is not null union all select 'break', worker_id, task_id, kind_key, cast(break_minutes as text) from works.report_hours where org_id = $1 and report_id = $2 and break_minutes <> 0 union all select 'progress', task_id, null, null, cast(percent as text) from works.report_progress where org_id = $1 and report_id = $2 union all select 'weather', starts, 'ends', null, ends from works.report_weather where org_id = $1 and report_id = $2 union all select 'weather', starts, 'condition', null, condition from works.report_weather where org_id = $1 and report_id = $2 union all select 'issues', cast(line as text), null, null, body from works.report_issues where org_id = $1 and report_id = $2 union all select 'photos', attachment_id, null, null, task_id from works.report_photos where org_id = $1 and report_id = $2 union all select 'plan', task_id, null, null, note from works.report_plan where org_id = $1 and report_id = $2 union all select 'plan_note', null, null, null, plan_note from works.daily_reports where org_id = $1 and report_id = $2 and plan_note <> ''";
 
 /// Moves a report from a status to the next with why it is voided.
 pub const MOVE: &str = "update works.daily_reports set status = $3, void_reason = $5 where org_id = $1 and report_id = $2 and status = $4 returning report_id";
@@ -105,3 +105,16 @@ pub const CLEAR_PHOTOS: &str = "delete from works.report_photos where org_id = $
 
 /// Lists the reports still draft or submitted up to a day, oldest first, on the jobs a person reaches.
 pub const UNDECIDED: &str = "select r.report_id, r.job_id, r.day, r.status from works.daily_reports r join works.jobs j on j.org_id = r.org_id and j.job_id = r.job_id where r.org_id = $1 and r.status in ('draft', 'submitted') and r.day <= $2 and ($3::text is null or exists (select 1 from works.project_members m where m.org_id = j.org_id and m.project_id = j.project_id and m.person_id = $3)) order by r.day, r.report_id";
+
+/// Lists the tasks a report plans next: task and its note.
+pub const PLAN: &str =
+    "select task_id, note from works.report_plan where org_id = $1 and report_id = $2 order by task_id";
+
+/// Removes every task a report plans next.
+pub const CLEAR_PLAN: &str = "delete from works.report_plan where org_id = $1 and report_id = $2";
+
+/// Adds a task a report plans next, with its note.
+pub const ADD_PLAN: &str = "insert into works.report_plan (org_id, report_id, task_id, note) values ($1, $2, $3, $4)";
+
+/// Sets the note for a report's plan as a whole.
+pub const PLAN_NOTE: &str = "update works.daily_reports set plan_note = $3 where org_id = $1 and report_id = $2";

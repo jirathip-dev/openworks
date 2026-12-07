@@ -43,7 +43,7 @@ fn report(id: &str, day: &str, number: u8, version: u8) -> String {
 
 fn listed(id: &str, day: &str, number: u8, status: &str, version: u8) -> String {
     format!(
-        r#"{{"id":"{id}","job_id":"j1","day":"{day}","number":"R-2023-{number}","status":"{status}","version":{version},"void_reason":null,"ext":{{}}}}"#
+        r#"{{"id":"{id}","job_id":"j1","day":"{day}","number":"R-2023-{number}","status":"{status}","version":{version},"void_reason":null,"plan_note":"","ext":{{}}}}"#
     )
 }
 
@@ -719,4 +719,182 @@ fn a_photo_of_a_task_is_stored_through_the_files_and_listed_without_its_content(
     assert_eq!(host.files.0.lock().unwrap().len(), 1);
     assert_eq!(host.store().reports[0][6], Value::Int(4));
     assert_eq!(host.store().trail.events.len(), 4);
+}
+
+fn planned_report(post: impl Fn(&str, &str, &str) -> Response, day: &str) -> String {
+    let id = ok(post("/daily-reports/save", "owner", &format!("j1\n{day}")));
+    let plan = format!("{id}\nCrane booked 08:00 to 10:00.\nt2\tBoards arrive at gate B.\nt1");
+    assert_eq!(ok(post("/daily-reports/set-plan", "member", &plan)), id);
+    id
+}
+
+#[test]
+fn a_report_plans_tasks_next_each_with_its_own_note_and_unticking_one_drops_it() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
+    let id = planned_report(post, "2026-01-05");
+
+    assert_eq!(
+        ok(post("/daily-reports/plan", "viewer", &id)),
+        concat!(
+            r#"[{"id":"t1","name":"Dig","starts":"2026-01-01","ends":"2026-01-03","planned":"3 days late","note":"","ext":{}},"#,
+            r#"{"id":"t2","name":"Pour","starts":"2026-01-06","ends":"2026-01-07","planned":"Tomorrow","note":"Boards arrive at gate B.","ext":{}}]"#
+        )
+    );
+    let listed = ok(post("/daily-reports/list", "viewer", "j1"));
+    assert!(
+        listed.contains(r#""plan_note":"Crane booked 08:00 to 10:00.""#),
+        "{listed}"
+    );
+
+    ok(post(
+        "/daily-reports/set-plan",
+        "owner",
+        &format!("{id}\nCrane booked 08:00 to 10:00.\nt1"),
+    ));
+    ok(post(
+        "/daily-reports/set-plan",
+        "owner",
+        &format!("{id}\nCrane booked 08:00 to 10:00.\nt1\nt2"),
+    ));
+    assert_eq!(
+        ok(post("/daily-reports/plan", "viewer", &id)),
+        concat!(
+            r#"[{"id":"t1","name":"Dig","starts":"2026-01-01","ends":"2026-01-03","planned":"3 days late","note":"","ext":{}},"#,
+            r#"{"id":"t2","name":"Pour","starts":"2026-01-06","ends":"2026-01-07","planned":"Tomorrow","note":"","ext":{}}]"#
+        )
+    );
+
+    refused(
+        post,
+        &[
+            ("/daily-reports/set-plan", "owner", &format!("{id}\n\nt9"), 400),
+            (
+                "/daily-reports/set-plan",
+                "owner",
+                &format!("{id}\n\nt1\nt1\tagain"),
+                400,
+            ),
+            ("/daily-reports/set-plan", "viewer", &format!("{id}\n\nt1"), 403),
+            ("/daily-reports/set-plan", "other", &format!("{id}\n\nt1"), 404),
+            ("/daily-reports/plan", "other", &id, 404),
+        ],
+    );
+    assert_eq!(host.store().plan.len(), 2);
+}
+
+#[test]
+fn a_task_s_planned_day_counts_from_the_report_s_work_day() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
+    let early = planned_report(post, "2026-01-02");
+    let late = planned_report(post, "2026-01-09");
+
+    let planned = |id: &str| {
+        let plan = ok(post("/daily-reports/plan", "viewer", id));
+        plan.split(r#""planned":""#)
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(planned(&early), ["Under way", "In 4 days"]);
+    assert_eq!(planned(&late), ["7 days late", "3 days late"]);
+    let printed = ok(post("/daily-reports/print", "viewer", &early));
+    assert!(
+        printed.contains("Dig | Under way | -\nPour | In 4 days | Boards arrive at gate B.\n"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_planned_report_prints_its_plan_as_a_table_with_its_note_under_it_as_its_golden() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
+    let id = sample(post);
+    ok(post(
+        "/daily-reports/set-plan",
+        "owner",
+        &format!("{id}\nCrane booked 08:00 to 10:00.\nt2\tBoards arrive at gate B.\nt1"),
+    ));
+
+    assert_eq!(
+        ok(post("/daily-reports/print", "viewer", &id)),
+        include_str!("goldens/daily_report_planned.txt")
+    );
+    ok(post(
+        "/daily-reports/set-plan",
+        "owner",
+        &format!("{id}\nCrane booked 08:00 to 10:00."),
+    ));
+    let noted = ok(post("/daily-reports/print", "viewer", &id));
+    assert!(
+        noted.ends_with("\nTomorrow plan\nActivity | Planned | Notes\nNote: Crane booked 08:00 to 10:00.\n"),
+        "{noted}"
+    );
+    ok(post("/daily-reports/set-plan", "owner", &id));
+    let golden =
+        include_str!("goldens/daily_report_approved.txt").replace("approved, version 8", "submitted, version 10");
+    assert_eq!(ok(post("/daily-reports/print", "viewer", &id)), golden);
+}
+
+#[test]
+fn a_discarded_draft_takes_its_plan_with_it() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
+    let id = planned_report(post, "2026-01-05");
+    ok(post("/daily-reports/discard", "owner", &id));
+    assert_eq!(host.store().plan, Vec::<Row>::new());
+}
+
+#[test]
+fn the_print_template_uses_exactly_the_fields_its_contract_names() {
+    let contract = include_str!("../../../contract/prints/daily_report.json");
+    let template = include_str!("../../../templates/daily_report.txt");
+    let mut used: Vec<&str> = template
+        .split("{{")
+        .skip(1)
+        .filter_map(|tag| tag.split_once("}}"))
+        .map(|(tag, _)| tag.trim_start_matches(['#', '/']))
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    let mut named: Vec<&str> = contract
+        .split('[')
+        .skip(1)
+        .filter_map(|list| list.split_once(']'))
+        .flat_map(|(list, _)| list.split(',').map(|name| name.trim().trim_matches('"')))
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+    assert_eq!(used, named);
+}
+
+#[test]
+fn a_rollback_puts_back_the_plan_and_its_notes_of_that_version() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, &read(&host, path, body));
+    let id = planned_report(post, "2026-01-05");
+    let before = ok(post("/daily-reports/plan", "viewer", &id));
+    ok(post("/daily-reports/set-plan", "owner", &format!("{id}\n\nt1\tOther")));
+    let version = int_version(&host, &id);
+    ok(post("/daily-reports/rollback", "owner", &format!("{id}\t{version}\n2")));
+
+    assert_eq!(ok(post("/daily-reports/plan", "viewer", &id)), before);
+    let listed = ok(post("/daily-reports/list", "viewer", "j1"));
+    assert!(
+        listed.contains(r#""plan_note":"Crane booked 08:00 to 10:00.""#),
+        "{listed}"
+    );
+}
+
+fn int_version(host: &TestHost, id: &str) -> i64 {
+    match host.store().reports.iter().find(|r| r[1] == text(id)).unwrap()[6] {
+        Value::Int(version) => version,
+        _ => 0,
+    }
 }
