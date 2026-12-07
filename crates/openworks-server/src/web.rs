@@ -15,13 +15,19 @@ pub fn file(root: &Path, path: &str) -> Answer {
         root.join("index.html")
     };
     match std::fs::read(&found) {
-        Ok(body) => Answer {
-            status: 200,
-            kind: kind(&found),
-            body,
-        },
+        Ok(body) => Answer::file(kind(&found), body),
         Err(_) => Answer::text(404, "no such file"),
     }
+}
+
+/// Answers the bundle's `index.html` under `root` with an app's `head` right after its `<head>` tag, else at the top.
+pub fn page(root: &Path, head: &str) -> Answer {
+    let Ok(mut body) = std::fs::read(root.join("index.html")) else {
+        return Answer::text(404, "no such file");
+    };
+    let at = after(&body, b"<head");
+    body.splice(at..at, head.bytes());
+    Answer::file("text/html; charset=utf-8", body)
 }
 
 fn kind(path: &Path) -> &'static str {
@@ -46,17 +52,23 @@ pub fn banner(mut answer: Answer) -> Answer {
     if !answer.kind.starts_with("text/html") {
         return answer;
     }
-    let at = answer
-        .body
-        .windows(5)
-        .position(|tag| tag.eq_ignore_ascii_case(b"<body"))
-        .and_then(|start| {
-            let rest = answer.body.get(start..)?;
-            rest.iter().position(|byte| *byte == b'>').map(|end| start + end + 1)
-        })
-        .unwrap_or(0);
+    let at = after(&answer.body, b"<body");
     answer.body.splice(at..at, BANNER.bytes());
     answer
+}
+
+fn after(page: &[u8], tag: &[u8]) -> usize {
+    (0..page.len())
+        .find(|&start| {
+            page.get(start..start + tag.len())
+                .is_some_and(|found| found.eq_ignore_ascii_case(tag))
+                && !page.get(start + tag.len()).is_some_and(u8::is_ascii_alphanumeric)
+        })
+        .and_then(|start| {
+            let rest = page.get(start..)?;
+            rest.iter().position(|byte| *byte == b'>').map(|end| start + end + 1)
+        })
+        .unwrap_or(0)
 }
 
 /// The page "Try it" answers once the public demo holds its most sandbox orgs.
@@ -66,7 +78,6 @@ pub const FULL: &str = "<!doctype html><html><head><title>The demo is full</titl
 pub fn full() -> Answer {
     Answer {
         status: 503,
-        kind: "text/html; charset=utf-8",
-        body: FULL.as_bytes().to_vec(),
+        ..Answer::file("text/html; charset=utf-8", FULL.as_bytes().to_vec())
     }
 }

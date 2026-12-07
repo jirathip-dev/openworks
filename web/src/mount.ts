@@ -4,6 +4,7 @@ import type { At, Drawn, Entry } from "./screen.ts";
 import * as screens from "./screens.ts";
 import { destinations, filler, frame, type Destination, type Page, type Screen, type Shell, type Slots } from "./shell.ts";
 import { theme } from "./theme.ts";
+import { entry, first } from "./entry.ts";
 
 type Screens = typeof screens;
 
@@ -75,9 +76,9 @@ const layout = (path: string): Layout => ({
 
 export function mount(o: Mount): { close(): void } {
   const look = Object.assign(document.createElement("style"), { textContent: `${theme()}\nhtml{color:var(--fg)}.b-tabs{display:none}` });
-  const page = draw({ root: o.root, layout: layout(place(location.hash).path), sources: { openworks: local(openworks(o)) } });
+  const page = draw({ root: o.root, layout: layout(place(first(location.hash, entry())).path), sources: { openworks: local(openworks(o)) } });
   document.head.append(look);
-  const go = () => page.layout(layout(place(location.hash).path));
+  const go = () => page.layout(layout(place(first(location.hash, entry())).path));
   addEventListener("hashchange", go);
   return {
     close() {

@@ -15,6 +15,8 @@ const SWEEP: &str = "delete from server.tokens where created_at <= $1";
 
 const DROP: &str = "delete from server.tokens where token_hash = $1 and org_id = $2 returning org_id";
 
+const DROP_PERSON: &str = "delete from server.tokens where person_id = $1 and via = 'person' returning org_id";
+
 pub(crate) fn find(tx: &mut dyn Tx, token: &str, now: i64) -> Result<Option<Caller>, Fail> {
     let rows = tx.run(FIND, &[Value::Text(hashed(token))])?;
     Ok(match rows.into_iter().next().as_deref() {
@@ -58,7 +60,10 @@ pub(crate) fn issue(tx: &mut dyn Tx, caller: &Caller, at: i64) -> Result<String,
 }
 
 pub(crate) fn revoke(tx: &mut dyn Tx, caller: &Caller, token: &str) -> Result<(), Fail> {
-    let rows = tx.run(DROP, &[Value::Text(hashed(token)), Value::Text(caller.org.0.clone())])?;
+    let rows = match caller.via {
+        Via::Person => tx.run(DROP_PERSON, &[Value::Text(caller.person.0.clone())])?,
+        Via::Assistant => tx.run(DROP, &[Value::Text(hashed(token)), Value::Text(caller.org.0.clone())])?,
+    };
     if rows.is_empty() { Err(Fail::NotFound) } else { Ok(()) }
 }
 

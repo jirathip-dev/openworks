@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use openworks::{Caller, Host, Offer, Openworks, Refused, Request, Via};
+use openworks::{Caller, Host, Offer, Openworks, Refused, Request, Served, Via};
 use openworks_core::{Fail, Id, Role, Tx, Value};
 use serde_json::{Value as Json, json};
 
@@ -12,7 +12,7 @@ use crate::http::{self, Answer, Asked};
 use crate::issuer::{Issuer, Signed};
 use crate::routes::{Gate, Own};
 use crate::store::Store;
-use crate::{seed, tokens, web};
+use crate::{seed, session, tokens, web};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -89,14 +89,14 @@ impl<'a> Server<'a> {
         let Some(own) = own else {
             return match (asked.method.as_str(), asked.path.as_str()) {
                 ("POST", path) => self.route(asked, path, &body),
-                ("GET" | "HEAD", path) if demo => web::banner(web::file(&self.web, path)),
-                ("GET" | "HEAD", path) => web::file(&self.web, path),
+                ("GET" | "HEAD", path) if demo => web::banner(self.read(path)),
+                ("GET" | "HEAD", path) => self.read(path),
                 _ => Answer::text(405, "not a method this server answers"),
             };
         };
         let caller = match own.gate() {
             Gate::Anyone => None,
-            Gate::Signed | Gate::Person => self.store.who(asked.bearer()),
+            Gate::Signed | Gate::Person => self.store.who(session::credential(asked)),
         };
         if let Some(refused) = own.gate().refuses(caller.as_ref()) {
             return refused;
@@ -106,7 +106,7 @@ impl<'a> Server<'a> {
             (Own::SignIn | Own::Demo, _) => self.sign_in(own, &body),
             (Own::OpenApi, _) => Answer::json(200, self.openworks.openapi()),
             (Own::Tokens, Some(caller)) => self.mint(caller),
-            (Own::SignOut, Some(caller)) => self.sign_out(caller, asked.bearer()),
+            (Own::SignOut, Some(caller)) => self.sign_out(caller, session::credential(asked)),
             (Own::Inbox, Some(caller)) => self.inbox(caller),
             (Own::Close, Some(caller)) => self.close(asked, caller),
             (Own::Tokens | Own::SignOut | Own::Inbox | Own::Close, None) => Answer::text(401, "sign in"),
@@ -191,9 +191,20 @@ impl<'a> Server<'a> {
 
     fn try_it(&self, email: &str) -> Answer {
         match self.sandbox(email) {
-            Ok(Some((org, token))) => Answer::json(200, json!({"token": token, "org": org.0}).to_string()),
+            Ok(Some((org, token))) => {
+                Answer::json(200, json!({"token": token, "org": org.0}).to_string()).with(session::keep(&token))
+            }
             Ok(None) => web::full(),
             Err(fail) => failed(&fail),
+        }
+    }
+
+    fn read(&self, path: &str) -> Answer {
+        match self.openworks.app(path) {
+            Some(Served::File { kind, body }) => Answer::file(kind, body),
+            Some(Served::Page { head }) => web::page(&self.web, &head),
+            Some(Served::Moved(to)) => Answer::moved(&to),
+            None => web::file(&self.web, path),
         }
     }
 
@@ -269,7 +280,7 @@ impl<'a> Server<'a> {
         })
         .map_or_else(
             |fail| failed(&fail),
-            |()| Answer::json(200, json!({"token": token}).to_string()),
+            |()| Answer::json(200, json!({"token": token}).to_string()).with(session::keep(&token)),
         )
     }
 
@@ -294,13 +305,16 @@ impl<'a> Server<'a> {
             tokens::revoke(tx, caller, token)?;
             self.trail(tx, &caller.org, &caller.person, "server.sign-out", "")
         })
-        .map_or_else(|fail| failed(&fail), |()| Answer::text(200, "signed out"))
+        .map_or_else(
+            |fail| failed(&fail),
+            |()| Answer::text(200, "signed out").with(session::end()),
+        )
     }
 
     fn route(&self, asked: &Asked, path: &str, body: &str) -> Answer {
         if let Some(caller) = self
             .store
-            .who(asked.bearer())
+            .who(session::credential(asked))
             .filter(|caller| caller.via == Via::Assistant)
         {
             let offer = self
@@ -317,7 +331,7 @@ impl<'a> Server<'a> {
         }
         let response = self.openworks.handle(&Request {
             path: path.to_owned(),
-            credential: asked.bearer().to_owned(),
+            credential: session::credential(asked).to_owned(),
             idempotency_key: asked.header("idempotency-key").map(str::to_owned),
             body: body.to_owned(),
         });
@@ -401,7 +415,7 @@ impl<'a> Server<'a> {
         }
         let response = self.openworks.handle(&Request {
             path,
-            credential: asked.bearer().to_owned(),
+            credential: session::credential(asked).to_owned(),
             idempotency_key: Some(id.to_owned()),
             body,
         });

@@ -40,12 +40,12 @@ web bundle's folder, `web`), `OPENWORKS_FILES` (`files`) and `OPENWORKS_DUE_SECO
 
 | Request | What |
 |---|---|
-| `POST /auth/sign-in` | `{"id_token", "org"}`: an ID token from the issuer for a member's email; answers `{"token"}` |
+| `POST /auth/sign-in` | `{"id_token", "org"}`: an ID token from the issuer for a member's email; answers `{"token"}` and sets it as a `Secure` cookie for the whole domain, so put HTTPS in front of the server |
 | `POST /auth/tokens` | a token for the person's assistant: it may read, and its writes wait in the inbox |
-| `POST /auth/sign-out` | ends the token it is sent with |
+| `POST /auth/sign-out` | ends every sign-in of the person on every device (an assistant's token stays) |
 | `GET /inbox`, `POST /inbox/<id>/confirm`, `POST /inbox/<id>/decline` | the person's open proposals |
-| `POST <route>` | each route of `GET /openapi.json`, with `Authorization: Bearer <token>` |
-| `GET <anything else>` | a file of the web bundle, else its `index.html` |
+| `POST <route>` | each route of `GET /openapi.json`, with `Authorization: Bearer <token>` or the same-origin sign-in cookie |
+| `GET <anything else>` | a phone app's manifest, icons or page (`/site/`, `/reports/`, `/delivery/`), else a file of the web bundle, else its `index.html` |
 
 The server's Postgres tests run when `OPENWORKS_TEST_DATABASE_URL` names a database (the `demo`, `main` and `server` ones are ignored unless run with `-- --include-ignored`); CI's `local/postgres` gate sets it.
 

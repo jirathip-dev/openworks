@@ -9,6 +9,7 @@ mod issuer;
 mod routes;
 mod seed;
 mod server;
+mod session;
 mod store;
 mod tokens;
 pub mod web;

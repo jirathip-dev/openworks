@@ -34,6 +34,7 @@ pub fn pack() -> Pack {
             record: "orgs",
             template: "{{name}}: {{ext.example.changes}} changes",
         }],
+        apps: Vec::new(),
     }
 }
 

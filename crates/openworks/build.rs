@@ -15,5 +15,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         "const AREAS: &[fn() -> openworks_core::Mount] = &[{}];",
         mounts.join(", ")
     )?;
+    let apps = collect::folder("src/apps", "rs")?;
+    collected.push_str("mod apps {\n");
+    for app in &apps {
+        writeln!(collected, "#[path = {:?}]\npub(crate) mod {};", app.path, app.stem)?;
+    }
+    collected.push_str("}\n");
+    let listed: Vec<String> = apps.iter().map(|app| format!("apps::{}::APP", app.stem)).collect();
+    writeln!(
+        collected,
+        "const APPS: &[openworks_core::App] = &[{}];",
+        listed.join(", ")
+    )?;
     collect::emit(&collected)
 }

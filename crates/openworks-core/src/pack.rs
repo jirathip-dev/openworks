@@ -1,4 +1,4 @@
-use crate::{Declaration, Fail, Id, Tx, Type, Value, Version, Who, Word};
+use crate::{App, Declaration, Fail, Id, Tx, Type, Value, Version, Who, Word};
 
 /// The body of an extension: its values for each record id it knows, in its field order.
 pub type Extender = fn(&Who, &mut dyn Tx, &[Id]) -> Result<Vec<(Id, Vec<Value>)>, Fail>;
@@ -29,7 +29,7 @@ pub struct Print {
     pub template: &'static str,
 }
 
-/// What a pack bundles: extensions, hooks, approval kinds, routes and prints.
+/// What a pack bundles: extensions, hooks, approval kinds, routes, prints and phone apps.
 #[derive(Default)]
 pub struct Pack {
     pub extensions: Vec<&'static Extension>,
@@ -37,6 +37,7 @@ pub struct Pack {
     pub approvals: Vec<Approval>,
     pub mounts: Vec<Mount>,
     pub prints: Vec<Print>,
+    pub apps: Vec<App>,
 }
 
 /// One change a write made, as its event and its hooks see it, with every version it kept.

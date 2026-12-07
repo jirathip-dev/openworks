@@ -2,15 +2,17 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use openworks_core::{
-    Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Kind, Mount, Pack, Print, Reach, Role,
-    Row, Tx, Value, Who, Word,
+    App, Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Kind, Mount, Pack, Print, Reach,
+    Role, Row, Tx, Value, Who, Word,
 };
 
+pub use apps::Served;
 pub(crate) use kept::{Basis, Kept};
 pub use openworks_core::{Files, Offer, Via};
 pub(crate) use series::UtcOffset;
 pub use series::{Period, Series};
 
+mod apps;
 mod due;
 mod idempotency;
 pub(crate) mod json;
@@ -57,11 +59,13 @@ pub struct Response {
     pub body: String,
 }
 
-/// Why `build` refused the mounts.
+/// Why `build` refused the mounts or the apps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     DuplicatePath(String),
     Unscoped(Vec<&'static str>),
+    AppPath { path: String, app: String },
+    AppClash { path: String, app: String, with: String },
 }
 
 /// An operation an assistant may call: its tool name, its path, the word it needs and whether it reads or proposes.
@@ -88,10 +92,11 @@ pub struct Builder<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    apps: Vec<App>,
 }
 
 impl<H: Host> Builder<H> {
-    /// Adds a pack: its mounts, hooks, extensions, approval kinds and prints.
+    /// Adds a pack: its mounts, hooks, extensions, approval kinds, prints and apps.
     #[must_use]
     pub fn pack(mut self, pack: Pack) -> Self {
         self.mounts.extend(pack.mounts);
@@ -99,6 +104,14 @@ impl<H: Host> Builder<H> {
         self.extensions.extend(pack.extensions);
         self.approvals.extend(pack.approvals);
         self.prints.extend(pack.prints);
+        self.apps.extend(pack.apps);
+        self
+    }
+
+    /// Adds a phone app.
+    #[must_use]
+    pub fn app(mut self, app: App) -> Self {
+        self.apps.push(app);
         self
     }
 
@@ -116,7 +129,7 @@ impl<H: Host> Builder<H> {
         self
     }
 
-    /// Routes every mounted operation; refuses a duplicate path or an unscoped query.
+    /// Routes every mounted operation; refuses a duplicate path, an unscoped query or an app at a path in use.
     pub fn build(self) -> Result<Openworks<H>, Refused> {
         let mut routes = HashMap::new();
         for mount in &self.mounts {
@@ -132,6 +145,7 @@ impl<H: Host> Builder<H> {
                 }
             }
         }
+        apps::check(&self.apps, &self.mounts)?;
         let openworks = Openworks {
             host: self.host,
             routes,
@@ -139,6 +153,7 @@ impl<H: Host> Builder<H> {
             extensions: self.extensions,
             approvals: self.approvals,
             prints: self.prints,
+            apps: self.apps,
         };
         openworks.check().map_err(Refused::Unscoped)?;
         Ok(openworks)
@@ -153,6 +168,7 @@ pub struct Openworks<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    apps: Vec<App>,
 }
 
 impl<H: Host> Openworks<H> {
@@ -166,6 +182,7 @@ impl<H: Host> Openworks<H> {
             extensions: Vec::new(),
             approvals: Vec::new(),
             prints: Vec::new(),
+            apps: crate::APPS.to_vec(),
         }
     }
 
@@ -177,6 +194,16 @@ impl<H: Host> Openworks<H> {
     /// The print templates the packs bring.
     pub fn prints(&self) -> &[Print] {
         &self.prints
+    }
+
+    /// Every phone app, the core's first.
+    pub fn apps(&self) -> &[App] {
+        &self.apps
+    }
+
+    /// What a read of `path` gets, if it is under an app's path.
+    pub fn app(&self, path: &str) -> Option<Served> {
+        apps::serve(&self.apps, path)
     }
 
     /// The `OpenAPI` document: every route with the word it needs, every record with its typed `ext`.

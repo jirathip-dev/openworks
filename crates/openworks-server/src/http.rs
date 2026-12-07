@@ -16,11 +16,12 @@ pub struct Asked {
     pub body: Vec<u8>,
 }
 
-/// One HTTP response: its status, content type and body.
+/// One HTTP response: its status, content type, other headers and body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
     pub kind: &'static str,
+    pub headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
 }
 
@@ -48,6 +49,7 @@ impl Answer {
         Self {
             status,
             kind: "text/plain; charset=utf-8",
+            headers: Vec::new(),
             body: body.as_bytes().to_vec(),
         }
     }
@@ -57,8 +59,34 @@ impl Answer {
         Self {
             status,
             kind: "application/json",
+            headers: Vec::new(),
             body: body.into_bytes(),
         }
+    }
+
+    /// A file of its content type.
+    pub fn file(kind: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            kind,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    /// A permanent move to `to`.
+    pub fn moved(to: &str) -> Self {
+        Self {
+            headers: vec![("Location", to.to_owned())],
+            ..Self::text(308, to)
+        }
+    }
+
+    /// The same answer with one more header.
+    #[must_use]
+    pub fn with(mut self, header: (&'static str, String)) -> Self {
+        self.headers.push(header);
+        self
     }
 }
 
@@ -106,12 +134,16 @@ pub fn read(stream: impl Read) -> Result<Asked, Answer> {
 pub fn write(mut stream: impl Write, answer: &Answer) -> io::Result<()> {
     write!(
         stream,
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         answer.status,
         reason(answer.status),
         answer.kind,
         answer.body.len()
     )?;
+    for (name, value) in &answer.headers {
+        write!(stream, "{name}: {value}\r\n")?;
+    }
+    stream.write_all(b"\r\n")?;
     stream.write_all(&answer.body)?;
     stream.flush()
 }
@@ -124,6 +156,7 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        308 => "Permanent Redirect",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",

@@ -31,6 +31,10 @@ dir = "crates/openworks/src/areas"
 glob = "*.rs"
 
 [[collect]]
+dir = "crates/openworks/src/apps"
+glob = "*"
+
+[[collect]]
 dir = "web/src/screens"
 glob = "*.ts"
 
