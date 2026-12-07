@@ -127,6 +127,37 @@ test("a document that runs out during the job draws the amber chip and names its
   assert.deepEqual(card?.type === "card" && card.badge, { text: "⚠ expires during job", tone: "warn" });
 });
 
+test("the seats end with the Crew documents PDF button and a line naming each missing or expiring document", async () => {
+  const blocks = await drawn([ana, ben, lena]);
+  const seats = find(blocks, "seats");
+  assert.deepEqual(seats?.type === "section" && ids(seats.blocks), ["seats-note", "seat-rows", "crew-documents-pdf", "crew-documents-note"]);
+  assert.deepEqual(find(blocks, "crew-documents-pdf"), { type: "button", id: "crew-documents-pdf", label: "Crew documents PDF", action: "crew-documents-pdf", values: { job: "j1" } });
+  assert.deepEqual(find(blocks, "crew-documents-note"), {
+    type: "text",
+    id: "crew-documents-note",
+    text: "One file for the client: a cover, then each person's divider and documents. Ben Okafor: Working at height expires Fri 11 Dec, before the job starts; Rigging missing. Lena Kovac: First aid expires Wed 16 Dec, during the job. The PDF says so.",
+  });
+  const valid = find(await drawn([ana]), "crew-documents-note");
+  assert.deepEqual(valid?.type === "text" && valid.text, "One file for the client: a cover, then each person's divider and documents.");
+  assert.equal(find(await drawn([]), "crew-documents-pdf"), undefined);
+});
+
+test("while the PDF builds the button reads Building PDF…, and a failed build says why and offers the button again", async () => {
+  const opened = async (pdf: NonNullable<Opened["documents"]>["pdf"]) => {
+    const p = plan([ben]);
+    const o = p.open;
+    if (!o?.documents) throw new Error("no documents");
+    const b: Block = await openworks({ read: { planner: () => ({ ...p, open: { ...o, documents: { ...o.documents, pdf } } }) } }).screen("/planner/job/j1");
+    return b.type === "screen" ? (b.blocks ?? []) : [];
+  };
+  const building = await opened("building");
+  assert.deepEqual(find(building, "crew-documents-pdf"), { type: "text", id: "crew-documents-pdf", text: "Building PDF…" });
+  assert.deepEqual(labels(find(building, "seats")), []);
+  const failed = await opened({ failed: "photo.heic is not an image or a PDF that can be read" });
+  assert.deepEqual(find(failed, "crew-documents-failed"), { type: "text", id: "crew-documents-failed", text: "The PDF was not built: photo.heic is not an image or a PDF that can be read. Try again.", tone: "bad" });
+  assert.deepEqual(labels(find(failed, "seats")), ["Crew documents PDF crew-documents-pdf"]);
+});
+
 test("a document's number shows masked to its last 4 characters with its issue date, in the card and its earlier versions", async () => {
   const numbered = { ...held("d33", "Working at height", "before", "2026-12-11", [{ ...old("d32", "Ana Silva", "2024-12-02"), number: "WAH-20221130", issued: "2022-11-28" }]), number: "WAH-20241202", issued: "2024-11-29" };
   const short = { ...held("d41", "Forklift licence", "valid", "2030-06-02"), number: "F12" };

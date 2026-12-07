@@ -5,6 +5,7 @@ use typst::foundations::{Array, Bytes, Datetime, Dict, Duration, Value as Typed}
 use typst::syntax::{FileId, Source};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
+use typst::visualize::{ImageFormat, VectorFormat};
 use typst::{Library, LibraryExt, World};
 use typst_pdf::PdfOptions;
 
@@ -24,10 +25,12 @@ const HEAD: &str = r#"#set document(date: none, author: sys.inputs.letterhead.na
 #let letterhead = sys.inputs.letterhead
 #let data = json(bytes(sys.inputs.data))
 #let named = [#text(size: 14pt, weight: "bold", letterhead.name)#for line in letterhead.address [ \ #line]]
-#if letterhead.image == none { named } else {
+#let masthead = [#if letterhead.image == none { named } else {
   grid(columns: (auto, 1fr), column-gutter: 12pt, align: horizon, image(letterhead.image, height: 2cm), named)
 }
 #line(length: 100%, stroke: 0.5pt)
+]
+#masthead
 "#;
 
 static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
@@ -83,8 +86,8 @@ impl World for Sheet {
     }
 }
 
-/// Renders a print template, typst markup that reads its JSON data as `data`, to PDF bytes under the letterhead; the same template, data and letterhead give the same bytes.
-pub fn pdf(template: &str, data: &str, letterhead: &Letterhead) -> Result<Vec<u8>, Fail> {
+/// Renders a print template, typst markup that reads its JSON data as `data` and each named file it places as `sys.inputs.files` (`bytes`, and `pages` for a PDF, none for an image), to PDF bytes under the letterhead; the same inputs give the same bytes.
+pub fn pdf(template: &str, data: &str, files: &[(String, Vec<u8>)], letterhead: &Letterhead) -> Result<Vec<u8>, Fail> {
     let address: Array = letterhead
         .address
         .iter()
@@ -101,18 +104,65 @@ pub fn pdf(template: &str, data: &str, letterhead: &Letterhead) -> Result<Vec<u8
     ]
     .into_iter()
     .collect();
+    let placed = files.iter().map(placed).collect::<Result<Array, Fail>>()?;
     let inputs: Dict = [
         ("data".into(), Typed::Str(data.into())),
         ("letterhead".into(), Typed::Dict(head)),
+        ("files".into(), Typed::Array(placed)),
     ]
     .into_iter()
     .collect();
+    render(format!("{HEAD}{template}"), inputs)
+}
+
+fn render(source: String, inputs: Dict) -> Result<Vec<u8>, Fail> {
     let sheet = Sheet {
         library: LazyHash::new(Library::builder().with_inputs(inputs).build()),
-        source: Source::detached(format!("{HEAD}{template}")),
+        source: Source::detached(source),
     };
     let document = typst::compile(&sheet).output.map_err(|errors| failed(&errors))?;
     typst_pdf::pdf(&document, &PdfOptions::default()).map_err(|errors| failed(&errors))
+}
+
+fn placed((name, content): &(String, Vec<u8>)) -> Result<Typed, Fail> {
+    let bytes = Bytes::new(content.clone());
+    let pages = match ImageFormat::detect(content) {
+        Some(ImageFormat::Vector(VectorFormat::Pdf)) => Typed::Int(pages(&bytes).ok_or_else(|| unread(name))?),
+        Some(_) => Typed::None,
+        None => return Err(unread(name)),
+    };
+    let file: Dict = [("bytes".into(), Typed::Bytes(bytes)), ("pages".into(), pages)]
+        .into_iter()
+        .collect();
+    Ok(Typed::Dict(file))
+}
+
+fn unread(name: &str) -> Fail {
+    Fail::Invalid(format!("{name} is not an image or a PDF that can be read"))
+}
+
+fn pages(pdf: &Bytes) -> Option<i64> {
+    let opens = |page: i64| {
+        let inputs: Dict = [("file".into(), Typed::Bytes(pdf.clone()))].into_iter().collect();
+        render(
+            format!("#image(sys.inputs.file, format: \"pdf\", page: {page})"),
+            inputs,
+        )
+        .is_ok()
+    };
+    if !opens(1) {
+        return None;
+    }
+    let (mut low, mut high) = (1, 2);
+    while opens(high) {
+        low = high;
+        high *= 2;
+    }
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if opens(middle) { low = middle } else { high = middle }
+    }
+    Some(low)
 }
 
 fn failed(errors: &[SourceDiagnostic]) -> Fail {

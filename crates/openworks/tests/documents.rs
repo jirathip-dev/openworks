@@ -7,12 +7,17 @@
 )]
 
 mod memory;
+mod pdf;
 mod table;
 
 use memory::{T0, ok, send};
 use openworks::{Openworks, Request, Response};
-use openworks_core::{Fail, Row, Tx, Value};
-use openworks_db::{attachments, document_types, jobs, orgs, required_documents, seats, worker_documents, workers};
+use openworks_core::{Fail, Letterhead, Row, Tx, Value};
+use openworks_db::{
+    attachments, clients, document_types, jobs, orgs, projects, required_documents, seats, sites, worker_documents,
+    workers,
+};
+use pdf::pdf;
 use table::{Trail, change, select, text};
 
 #[derive(Clone, Default)]
@@ -174,6 +179,8 @@ fn on(value: &Value) -> &str {
 fn job_row(id: &str, days: Option<(&str, &str)>) -> Row {
     let mut row = vec![Value::Null; 14];
     row[0] = text(id);
+    row[1] = text("p1");
+    row[2] = text("J-2026-1");
     row[7] = day(days.map(|d| d.0));
     row[8] = day(days.map(|d| d.1));
     row
@@ -193,7 +200,15 @@ fn fixed(sql: &str, p: &[Value]) -> Option<Vec<Row>> {
             .map(|(id, days)| job_row(id, *days))
             .collect(),
         orgs::UTC_OFFSET => vec![vec![Value::Int(7 * 60)]],
-        workers::GET if mine && WORKERS.iter().any(|(id, ..)| p[1] == text(id)) => vec![vec![p[1].clone()]],
+        workers::GET if mine => WORKERS
+            .iter()
+            .filter(|(id, ..)| p[1] == text(id))
+            .map(|(id, name, _)| vec![text(id), text(name)])
+            .collect(),
+        projects::GET => vec![vec![text("p1"), text("Harbour depot refit"), text("c1"), text("s1")]],
+        clients::GET => vec![vec![text("c1"), text("Harbour Logistics Co.")]],
+        sites::GET => vec![vec![text("s1"), text("c1"), text("Bay 4")]],
+        orgs::LETTERHEAD => vec![vec![text("First org"), Value::Null, Value::Null, Value::Null]],
         workers::LIST if mine => WORKERS
             .iter()
             .map(|(id, name, active)| {
@@ -487,6 +502,142 @@ fn the_crew_read_judges_each_required_type_on_the_job_s_days() {
         renewed.contains(r#""id":"s2","worker_id":"w2","title":"Rigger","chip":"valid""#),
         "{renewed}"
     );
+}
+
+fn object<'a>(pdf: &'a str, id: &str) -> &'a str {
+    let head = format!("\n{id} 0 obj\n");
+    let start = pdf.find(&head).unwrap() + head.len();
+    &pdf[start..start + pdf[start..].find("endobj").unwrap()]
+}
+
+fn reference<'a>(dict: &'a str, key: &str) -> Option<&'a str> {
+    let key = format!("/{key} ");
+    let at = dict.find(&key)? + key.len();
+    dict[at..].split(' ').next()
+}
+
+fn pages(pdf: &str) -> Vec<&str> {
+    let kids = &pdf[pdf.find("/Type/Pages/Count ").unwrap()..];
+    let kids = &kids[kids.find("/Kids[").unwrap() + 6..];
+    let kids = &kids[..kids.find(']').unwrap()];
+    kids.split(" 0 R").map(str::trim).filter(|id| !id.is_empty()).collect()
+}
+
+fn bookmarks(pdf: &str) -> Vec<(usize, String, usize)> {
+    let pages = pages(pdf);
+    let catalog = &pdf[pdf.find("/Type/Catalog").unwrap()..];
+    let root = object(pdf, reference(catalog, "Outlines").unwrap());
+    let mut found = Vec::new();
+    let mut walk = vec![(reference(root, "First"), 0)];
+    while let Some((next, depth)) = walk.pop() {
+        let Some(id) = next else {
+            continue;
+        };
+        let entry = object(pdf, id);
+        let title = &entry[entry.find("/Title(").unwrap() + 7..];
+        let target = object(pdf, reference(entry, "Dest").unwrap());
+        let page = target.trim_start_matches('[').split(' ').next().unwrap();
+        let at = pages.iter().position(|kid| *kid == page).unwrap() + 1;
+        found.push((depth, title[..title.find(')').unwrap()].to_owned(), at));
+        walk.push((reference(entry, "Next"), depth));
+        walk.push((reference(entry, "First"), depth + 1));
+    }
+    found
+}
+
+fn stored(host: &TestHost, document: &str, content: Vec<u8>) {
+    let row = host
+        .store()
+        .documents
+        .iter()
+        .find(|row| row[1] == text(document))
+        .unwrap()
+        .clone();
+    let Value::Text(attachment) = &row[4] else {
+        panic!("a document has a file");
+    };
+    host.files.0.lock().unwrap().insert(format!("o1/{attachment}"), content);
+}
+
+const SQUARE: &str = "#set page(width: 10cm, height: 10cm)\nOne\n#pagebreak()\nTwo\n#pagebreak()\nThree";
+
+fn three_squares() -> Vec<u8> {
+    let named = Letterhead {
+        image: None,
+        name: "Card issuer".to_owned(),
+        address: Vec::new(),
+    };
+    openworks_core::pdf(SQUARE, "{}", &[], &named).unwrap()
+}
+
+#[test]
+fn the_crew_documents_pdf_is_a_cover_then_each_person_s_divider_and_documents_with_a_bookmark_each() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, &format!("/documents/{path}"), who, body);
+    setup(&openworks);
+    host.set_clock(MARCH_9_UTC - T0);
+    let card = ok(post("upload", "owner", "w1\nfirst_aid\n2028-05-04\n\n\ncard.pdf\nx"));
+    let photo = ok(post("upload", "owner", "w2\nfirst_aid\n2026-03-16\n\n\nphoto.png\nx"));
+    let squares = three_squares();
+    stored(&host, &card, squares.clone());
+    stored(
+        &host,
+        &photo,
+        include_bytes!("../../openworks-core/tests/print/logo.png").to_vec(),
+    );
+
+    let printed = pdf(post("pdf", "viewer", "j1"));
+    let shown = String::from_utf8_lossy(&printed);
+
+    assert!(printed.starts_with(b"%PDF-"));
+    assert_eq!(printed, pdf(post("pdf", "viewer", "j1")));
+    assert!(shown.contains("Crew documents J-2026-1") && shown.contains("First org"));
+    assert_eq!(
+        pages(&shown).len(),
+        8,
+        "cover, Ana's divider, 4 card pages, Ben's divider, his photo"
+    );
+    assert_eq!(
+        bookmarks(&shown),
+        [
+            (0, "Cover".to_owned(), 1),
+            (0, "Ana Silva".to_owned(), 2),
+            (1, "First aid".to_owned(), 3),
+            (0, "Ben Okafor".to_owned(), 7),
+            (1, "First aid".to_owned(), 8),
+        ]
+    );
+    let inner = String::from_utf8_lossy(&squares);
+    let square = "/MediaBox[0 0 283.46457 283.46457]";
+    assert_eq!(inner.matches(square).count(), 3, "{inner}");
+    assert_eq!(shown.matches(square).count(), 3, "the card's own pages, as they are");
+    assert_eq!(shown.matches("/MediaBox[0 0 595.2756 841.8898]").count(), 5);
+    assert_eq!(
+        shown.matches("/Subtype/Image").count(),
+        1,
+        "the photo, placed as a page"
+    );
+    assert_eq!(post("pdf", "other", "j1").status, 404);
+}
+
+const TEMPLATE: &str = include_str!("../templates/crew_documents.typ");
+
+#[test]
+fn a_missing_document_is_a_missing_line_on_its_person_s_divider_and_no_page_of_its_own() {
+    let data = r#"{"number": "J-1", "project": "Refit", "client": "", "site": "", "starts": "2026-03-14", "ends": "2026-03-18", "made": "", "made_by": "", "people": [{"name": "Ben Okafor", "seat": "Rigger", "chip": "not_valid", "documents": [{"type": "Rigging", "standing": "missing", "file": null, "expires": null, "link": null, "at": null}, {"type": "Licence", "standing": "valid", "file": null, "expires": null, "link": "https://records.example/licence", "at": null}, {"type": "First aid", "standing": "valid", "file": "card.pdf", "expires": null, "link": null, "at": 0}]}]}"#;
+    let marked = "#show \"Missing: no document on file.\": it => [#it#metadata(none)<missing>]\n";
+    let checked = "\n#context assert.eq(query(<missing>).map(found => found.location().page()), (2,))\n#context assert.eq(counter(page).final(), (6,))";
+    let named = Letterhead {
+        image: None,
+        name: "First org".to_owned(),
+        address: Vec::new(),
+    };
+    let files = [("card.pdf".to_owned(), three_squares())];
+
+    openworks_core::pdf(&format!("{marked}{TEMPLATE}{checked}"), data, &files, &named).unwrap();
+    let elsewhere = checked.replace("(2,)", "(3,)");
+    assert!(openworks_core::pdf(&format!("{marked}{TEMPLATE}{elsewhere}"), data, &files, &named).is_err());
 }
 
 fn crewed(openworks: &Openworks<&TestHost>) {

@@ -164,7 +164,7 @@ fn delivered(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         return Err(Fail::Invalid("delivered needs a photo".to_owned()));
     }
     let data = proof(who, tx, &row, receiver, &signed, &photos, call.at)?;
-    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data)?;
+    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data, &[])?;
     let reference = plain(row.get(REFERENCE));
     let pdf = crate::files::store(
         call,

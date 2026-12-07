@@ -356,7 +356,7 @@ fn report_pdf(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         )));
     }
     let data = json(&report(call.who, tx, id)?);
-    let printed = crate::orgs::pdf(call, tx, template, &data)?;
+    let printed = crate::orgs::pdf(call, tx, template, &data, &[])?;
     let name = format!("{}.pdf", plain(row.get(NUMBER)));
     crate::files::store(call, tx, &format!("inspections/{id}"), &name, &printed)
 }

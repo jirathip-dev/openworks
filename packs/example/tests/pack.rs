@@ -208,8 +208,8 @@ fn the_pack_print_renders_its_record_to_a_pdf_under_the_letterhead() {
     };
     let record = r#"{"name": "First org", "ext": {"example": {"changes": 3}}}"#;
 
-    let printed = pdf(summary.template, record, &letterhead).unwrap();
+    let printed = pdf(summary.template, record, &[], &letterhead).unwrap();
     assert!(printed.starts_with(b"%PDF-"));
-    assert_eq!(printed, pdf(summary.template, record, &letterhead).unwrap());
-    assert!(pdf(summary.template, r#"{"name": "First org"}"#, &letterhead).is_err());
+    assert_eq!(printed, pdf(summary.template, record, &[], &letterhead).unwrap());
+    assert!(pdf(summary.template, r#"{"name": "First org"}"#, &[], &letterhead).is_err());
 }

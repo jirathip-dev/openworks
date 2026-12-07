@@ -139,6 +139,16 @@ const verdict = (s: SeatDocuments, y: number) => {
   return "Valid: every document this seat needs runs past the job's last day.";
 };
 
+/// The line under the crew documents PDF button: what the file holds, then each person's documents that are missing or do not run through the job.
+export const contents = (seats: SeatDocuments[], start: Day): string => {
+  const y = parts(start).y;
+  const flagged = seats.flatMap((s) => {
+    const off = s.needed.filter((n) => n.held?.standing !== "valid");
+    return off.length ? [`${s.name}: ${off.map((n) => (n.held ? said(n, y) : `${n.type} missing`)).join("; ")}.`] : [];
+  });
+  return ["One file for the client: a cover, then each person's divider and documents.", ...flagged, ...(flagged.length ? ["The PDF says so."] : [])].join(" ");
+};
+
 /// A seat's row: the person, the seat's title and the document chip, which opens the popover.
 export const chip = (s: SeatDocuments): Block => ({ type: "row", id: s.seat, title: s.name, subtitle: s.title, badge: chips[s.chip], tap: { sheet: sheet(s) }, accessory: "chevron" });
 

@@ -1,5 +1,5 @@
 import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
-import { chip, expiring, jobDays, open, picker, popover, requiredBox, requiredSection, requirement, type OpenSeat, type Required, type Requirements, type SeatDocuments } from "../documents.ts";
+import { chip, contents, expiring, jobDays, open, picker, popover, requiredBox, requiredSection, requirement, type OpenSeat, type Required, type Requirements, type SeatDocuments } from "../documents.ts";
 import type { Entry } from "../screen.ts";
 import type { Fill, Page } from "../shell.ts";
 
@@ -15,7 +15,9 @@ export type Stage = "plan" | "order" | "site" | "report" | "ok";
 
 export type Hours = { person: string; day: Day; hours: number };
 
-export type Seated = { zone: string; seats: (SeatDocuments | OpenSeat)[] };
+type Built = "building" | { failed: string };
+
+export type Seated = { zone: string; seats: (SeatDocuments | OpenSeat)[]; pdf?: Built };
 
 export type Opened = { job: Job; stage: Stage; order?: string; since?: Day; equipment: string[]; reports: number; planned: number; hours: Hours[]; documents?: Seated; required?: Required };
 
@@ -137,6 +139,14 @@ const stages: { id: Stage; label: string }[] = [
 
 const vacant = (s: SeatDocuments | OpenSeat): s is OpenSeat => "candidates" in s;
 
+const pdf = (j: Job, d: Seated): Block[] => [
+  d.pdf === "building"
+    ? { type: "text", id: "crew-documents-pdf", text: "Building PDF…" }
+    : { type: "button", id: "crew-documents-pdf", label: "Crew documents PDF", action: "crew-documents-pdf", values: { job: j.id } },
+  ...(typeof d.pdf === "object" ? [{ type: "text" as const, id: "crew-documents-failed", text: `The PDF was not built: ${d.pdf.failed}. Try again.`, tone: "bad" as const }] : []),
+  { type: "text", id: "crew-documents-note", text: contents(d.seats.filter((s): s is SeatDocuments => !vacant(s)), j.start) },
+];
+
 const seated = (crew: string, j: Job, d: Seated | undefined): Block[] =>
   d?.seats.length
     ? [
@@ -147,6 +157,7 @@ const seated = (crew: string, j: Job, d: Seated | undefined): Block[] =>
           blocks: [
             { type: "text", id: "seats-note", markdown: `Each seat's documents are judged on the job's days, ${jobDays(j.start, j.end)}. Tap a chip to see them${d.seats.some(vacant) ? ", or an open seat to pick someone" : ""}.` },
             { type: "list", id: "seat-rows", rows: d.seats.map((s) => (vacant(s) ? open(s) : chip(s))) },
+            ...pdf(j, d),
           ],
         },
       ]

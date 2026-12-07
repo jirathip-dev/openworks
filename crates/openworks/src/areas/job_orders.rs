@@ -150,18 +150,24 @@ fn pdf(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         "received_by": person(who, tx, row.get(RECEIVED_BY))?,
         "received_at": time(row.get(RECEIVED_AT)),
     });
-    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data)?;
+    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data, &[])?;
     Ok(format!("data:application/pdf;base64,{}", base64(&printed)))
 }
 
-fn named(tx: &mut dyn Tx, sql: &'static str, who: &Who, id: Option<&Value>, at: usize) -> Result<String, Fail> {
+pub(crate) fn named(
+    tx: &mut dyn Tx,
+    sql: &'static str,
+    who: &Who,
+    id: Option<&Value>,
+    at: usize,
+) -> Result<String, Fail> {
     match id {
         Some(Value::Text(id)) => Ok(shown(first(tx.run(sql, &[org(who), text(id)])?)?.get(at))),
         _ => Ok(String::new()),
     }
 }
 
-fn person(who: &Who, tx: &mut dyn Tx, id: Option<&Value>) -> Result<String, Fail> {
+pub(crate) fn person(who: &Who, tx: &mut dyn Tx, id: Option<&Value>) -> Result<String, Fail> {
     let Some(Value::Text(id)) = id else {
         return Ok(String::new());
     };
@@ -179,7 +185,7 @@ fn time(at: Option<&Value>) -> String {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

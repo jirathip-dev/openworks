@@ -87,7 +87,7 @@ fn set_letterhead(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             name: name.to_owned(),
             address: address.clone(),
         };
-        openworks_core::pdf("", "{}", &letterhead)?;
+        openworks_core::pdf("", "{}", &[], &letterhead)?;
     }
     tx.run(
         SET_LETTERHEAD,
@@ -96,7 +96,13 @@ fn set_letterhead(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     Ok(name.to_owned())
 }
 
-pub(crate) fn pdf(call: &Call, tx: &mut dyn Tx, template: &str, data: &serde_json::Value) -> Result<Vec<u8>, Fail> {
+pub(crate) fn pdf(
+    call: &Call,
+    tx: &mut dyn Tx,
+    template: &str,
+    data: &serde_json::Value,
+    files: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, Fail> {
     let row = tx
         .run(LETTERHEAD_SQL, &[org(call)])?
         .into_iter()
@@ -125,7 +131,7 @@ pub(crate) fn pdf(call: &Call, tx: &mut dyn Tx, template: &str, data: &serde_jso
             ));
         }
     };
-    openworks_core::pdf(template, &data.to_string(), &letterhead)
+    openworks_core::pdf(template, &data.to_string(), files, &letterhead)
 }
 
 fn org(call: &Call) -> Value {

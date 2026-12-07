@@ -1,22 +1,23 @@
-use std::collections::BTreeMap;
-
 use openworks_core::{
-    Call, Chip, Date, Declaration, Expiry, Fail, Id, Mount, Reach, Record, Right, Row, Standing, Tx, Value, Who,
-    Window, Word, masked,
+    Call, Date, Declaration, Expiry, Fail, Id, Mount, Reach, Record, Right, Row, Standing, Tx, Value, Who, Window,
+    Word, masked,
 };
 use openworks_db::document_types::GET as TYPE;
 use openworks_db::required_documents::{ADD as REQUIRE_ADD, CLEAR as REQUIRE_CLEAR, LIST as REQUIRED_SQL};
 use openworks_db::worker_documents::{
     ADD, CURRENT, EARLIER as EARLIER_SQL, FILE as FILE_SQL, HELD as HELD_SQL, HOLDS, NUMBER as NUMBER_SQL,
 };
-use openworks_db::{attachments, jobs, orgs, seats, workers};
+use openworks_db::{attachments, jobs, orgs, workers};
 
 use crate::clients::{lines, org};
 use crate::files::store;
-use crate::jobs::{date, job, window};
+use crate::jobs::{date, job};
 use crate::orgs::today;
-use crate::projects::{first, plain, reaching, records, text};
+use crate::projects::{first, plain, records, text};
 use crate::router::json;
+
+#[path = "documents/crew.rs"]
+mod crew;
 
 /// Reads the document types the job with the body's id requires, a `title<TAB>type` line each; an empty title is every seat.
 pub const REQUIRED: Declaration =
@@ -56,30 +57,6 @@ pub const HELD: Declaration =
 pub const EARLIER: Declaration =
     openworks_core::list!("earlier", needs: Read, record: "earlier_documents", queries: [EARLIER_SQL], earlier);
 
-/// Reads each seated person's chip on the job with the body's id and the standing of each type their seat needs, judged on the job's days.
-pub const CREW: Declaration = openworks_core::read!(
-    "crew",
-    needs: Read,
-    queries: [jobs::GET, orgs::UTC_OFFSET, REQUIRED_SQL, seats::LIST, HELD_SQL],
-    crew,
-);
-
-/// Reads who could fill the seat with the body's id: each active worker not seated on its job, with the chip the seat would show and the standing of each type it needs, judged on the job's days, and any other job of theirs on those days.
-pub const CANDIDATES: Declaration = openworks_core::read!(
-    "candidates",
-    needs: Read,
-    queries: [seats::GET, jobs::GET, orgs::UTC_OFFSET, REQUIRED_SQL, seats::LIST, workers::LIST, HELD_SQL, seats::ELSEWHERE],
-    candidates,
-);
-
-/// Reads, for each job planned from the body's `from` day to its `to` day, how many of its seats are filled, not valid and expire during the job.
-pub const REQUIREMENTS: Declaration = openworks_core::read!(
-    "requirements",
-    needs: Read,
-    queries: [jobs::BOARD, orgs::UTC_OFFSET, REQUIRED_SQL, seats::LIST, HELD_SQL],
-    requirements,
-);
-
 /// Answers the full number of the document with the body's id, current or earlier; lists show it masked.
 pub const NUMBER: Declaration = openworks_core::read!("number", right: Right::Documents, queries: [NUMBER_SQL], number);
 
@@ -87,6 +64,8 @@ pub const NUMBER: Declaration = openworks_core::read!("number", right: Right::Do
 pub const FILE: Declaration = openworks_core::read!("file", needs: Read, queries: [FILE_SQL], file).by_hand();
 
 const TAG: &str = "documents/";
+const NAME: usize = 1;
+const FILE_NAME: usize = 2;
 const EXPIRES: usize = 4;
 const NUMBERED: usize = 8;
 
@@ -319,232 +298,19 @@ fn earlier(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> 
     records(rows, &fields)
 }
 
-fn job_days(row: &Row, today: Date) -> Result<Window, Fail> {
-    let day = |at: usize| match row.get(at) {
-        Some(Value::Text(day)) => date(day).map(Some),
-        _ => Ok(None),
-    };
-    let starts_on = day(7)?.unwrap_or(today);
-    let ends_on = day(8)?.unwrap_or(starts_on);
-    Window::new(starts_on, ends_on).ok_or_else(|| Fail::Store("a job ends before it starts".to_owned()))
-}
-
-type Holding = BTreeMap<String, Vec<Row>>;
-
-fn holding<'a>(who: &Who, tx: &mut dyn Tx, cache: &'a mut Holding, worker: &str) -> Result<&'a [Row], Fail> {
-    if !cache.contains_key(worker) {
-        let rows = tx.run(HELD_SQL, &[org(who), text(worker)])?;
-        cache.insert(worker.to_owned(), rows.into_iter().map(masking).collect());
-    }
-    Ok(cache.get(worker).map_or(&[][..], Vec::as_slice))
-}
-
-struct Judged<'a> {
-    key: String,
-    standing: Standing,
-    document: Option<&'a Row>,
-}
-
-fn judge<'a>(needed: &[Row], title: &str, held: &'a [Row], today: Date, days: Window) -> Result<Vec<Judged<'a>>, Fail> {
-    types_of(needed, title)
-        .into_iter()
-        .map(|key| {
-            let document = held.iter().find(|row| plain(row.get(1)) == key);
-            let standing = Standing::of(document.map(expiry).transpose()?, today, days);
-            Ok(Judged {
-                key,
-                standing,
-                document,
-            })
-        })
-        .collect()
-}
-
-fn chip(judged: &[Judged]) -> Chip {
-    Chip::of(judged.iter().map(|need| need.standing))
-}
-
-fn crew(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let id = call.body.trim();
-    let row = job(who, tx, id, Word::Read)?;
-    let (today, offset) = today(call, tx)?;
-    let days = job_days(&row, today)?;
-    let needed = tx.run(REQUIRED_SQL, &[org(who), text(id)])?;
-    let mut chips = Vec::new();
-    let mut required = Vec::new();
-    let mut cache = Holding::new();
-    for seat in tx.run(seats::LIST, &[org(who), text(id)])? {
-        let (seat_id, title) = (plain(seat.first()), plain(seat.get(2)));
-        let Some(Value::Text(worker)) = seat.get(3) else {
-            continue;
-        };
-        let judged = judge(&needed, &title, holding(who, tx, &mut cache, worker)?, today, days)?;
-        required.extend(judged.iter().map(|need| self::need(&seat_id, "seat_id", need)));
-        let fields = vec![
-            ("worker_id", text(worker)),
-            ("title", text(&title)),
-            ("chip", text(chip(&judged).name())),
-        ];
-        chips.push(Record {
-            id: Id(seat_id),
-            fields,
-        });
-    }
-    Ok(json::sections([
-        ("may_write", may_write(who)),
-        ("starts_on", json::text(&days.starts_on().to_string())),
-        ("ends_on", json::text(&days.ends_on().to_string())),
-        ("utc_offset", json::text(&offset.to_string())),
-        ("seats", json::page(&chips, &[])),
-        ("required", json::page(&required, &[])),
-    ]))
-}
-
-fn candidates(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let seat = first(tx.run(seats::GET, &[org(who), text(call.body.trim())])?)?;
-    let (job_id, title) = (plain(seat.get(1)), plain(seat.get(2)));
-    let row = job(who, tx, &job_id, Word::Read)?;
-    let (today, _) = today(call, tx)?;
-    let days = job_days(&row, today)?;
-    let needed = tx.run(REQUIRED_SQL, &[org(who), text(&job_id)])?;
-    let seated: Vec<Value> = tx
-        .run(seats::LIST, &[org(who), text(&job_id)])?
-        .into_iter()
-        .filter_map(|seat| seat.into_iter().nth(3))
-        .collect();
-    let elsewhere = tx.run(
-        seats::ELSEWHERE,
-        &[
-            org(who),
-            text(&job_id),
-            text(&days.starts_on().to_string()),
-            text(&days.ends_on().to_string()),
-            reaching(who, Word::Read)?,
-        ],
-    )?;
-    let mut people = Vec::new();
-    let mut required = Vec::new();
-    let mut cache = Holding::new();
-    for worker in tx.run(workers::LIST, &[org(who)])? {
-        let id = plain(worker.first());
-        if worker.get(6) == Some(&Value::Int(0)) || seated.contains(&text(&id)) {
-            continue;
-        }
-        let judged = judge(&needed, &title, holding(who, tx, &mut cache, &id)?, today, days)?;
-        required.extend(judged.iter().map(|need| self::need(&id, "worker_id", need)));
-        let booked = elsewhere.iter().find(|row| plain(row.first()) == id);
-        let column = |at: usize| booked.and_then(|row| row.get(at)).cloned().unwrap_or(Value::Null);
-        let fields = vec![
-            ("name", worker.get(1).cloned().unwrap_or(Value::Null)),
-            ("team_id", worker.get(3).cloned().unwrap_or(Value::Null)),
-            ("chip", text(chip(&judged).name())),
-            ("booked_job_id", column(1)),
-            ("booked_from", column(2)),
-            ("booked_to", column(3)),
-        ];
-        people.push(Record { id: Id(id), fields });
-    }
-    Ok(json::sections([
-        ("seat_id", json::text(&plain(seat.first()))),
-        ("title", json::text(&title)),
-        ("starts_on", json::text(&days.starts_on().to_string())),
-        ("ends_on", json::text(&days.ends_on().to_string())),
-        ("candidates", json::page(&people, &[])),
-        ("required", json::page(&required, &[])),
-    ]))
-}
-
-fn requirements(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let [from, to] = lines(call.body)?;
-    let span = window(date(from)?, date(to)?)?;
-    let (today, _) = today(call, tx)?;
-    let params = [
-        org(who),
-        text(&span.starts_on().to_string()),
-        text(&span.ends_on().to_string()),
-        reaching(who, Word::Read)?,
-    ];
-    let mut counts = Vec::new();
-    let mut cache = Holding::new();
-    for row in tx.run(jobs::BOARD, &params)? {
-        let id = plain(row.first());
-        let days = job_days(&row, today)?;
-        let needed = tx.run(REQUIRED_SQL, &[org(who), text(&id)])?;
-        let (mut seated, mut not_valid, mut expiring) = (0, 0, 0);
-        for seat in tx.run(seats::LIST, &[org(who), text(&id)])? {
-            let Some(Value::Text(worker)) = seat.get(3) else {
-                continue;
-            };
-            let judged = judge(
-                &needed,
-                &plain(seat.get(2)),
-                holding(who, tx, &mut cache, worker)?,
-                today,
-                days,
-            )?;
-            seated += 1;
-            match chip(&judged) {
-                Chip::NotValid => not_valid += 1,
-                Chip::Expiring => expiring += 1,
-                Chip::Valid => {}
-            }
-        }
-        let fields = vec![
-            ("seated", Value::Int(seated)),
-            ("not_valid", Value::Int(not_valid)),
-            ("expiring", Value::Int(expiring)),
-        ];
-        counts.push(Record { id: Id(id), fields });
-    }
-    Ok(json::page(&counts, &[]))
-}
-
-fn need(of: &str, field: &'static str, need: &Judged) -> Record {
-    let column = |at: usize| {
-        need.document
-            .and_then(|row| row.get(at))
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
-    let fields = vec![
-        (field, text(of)),
-        ("type", text(&need.key)),
-        ("standing", text(need.standing.name())),
-        ("document_id", column(0)),
-        ("expires_on", column(EXPIRES)),
-        ("number", column(NUMBERED)),
-        ("issued_on", column(NUMBERED + 1)),
-        ("link", column(NUMBERED + 2)),
-    ];
-    Record {
-        id: Id(format!("{of}/{}", need.key)),
-        fields,
-    }
-}
-
-fn types_of(needed: &[Row], title: &str) -> Vec<String> {
-    let mut keys: Vec<String> = Vec::new();
-    for row in needed {
-        let (for_title, key) = (plain(row.first()), plain(row.get(1)));
-        if (for_title.is_empty() || for_title == title) && !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    keys
-}
-
 fn number(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let row = first(tx.run(NUMBER_SQL, &[org(call.who), text(call.body.trim())])?)?;
     Ok(plain(row.first()))
 }
 
-fn file(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let row = first(tx.run(FILE_SQL, &[org(call.who), text(call.body.trim())])?)?;
+fn content(call: &Call, tx: &mut dyn Tx, id: &str) -> Result<Vec<u8>, Fail> {
+    let row = first(tx.run(FILE_SQL, &[org(call.who), text(id)])?)?;
     let key = format!("{}/{}", call.who.org.0, plain(row.first()));
-    let bytes = call.files.get(&key)?.ok_or(Fail::NotFound)?;
+    call.files.get(&key)?.ok_or(Fail::NotFound)
+}
+
+fn file(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let bytes = content(call, tx, call.body.trim())?;
     String::from_utf8(bytes).map_err(|_| Fail::Store("a stored document is not text".to_owned()))
 }
 
@@ -556,9 +322,10 @@ pub(crate) fn mount() -> Mount {
         .operation(&REPLACE, Reach::Org)
         .operation(&HELD, Reach::Org)
         .operation(&EARLIER, Reach::Org)
-        .operation(&CREW, Reach::Org)
+        .operation(&crew::CREW, Reach::Org)
+        .operation(&crew::PDF, Reach::Org)
         .operation(&NUMBER, Reach::Org)
-        .operation(&CANDIDATES, Reach::Org)
-        .operation(&REQUIREMENTS, Reach::Org)
+        .operation(&crew::CANDIDATES, Reach::Org)
+        .operation(&crew::REQUIREMENTS, Reach::Org)
         .operation(&FILE, Reach::Org)
 }

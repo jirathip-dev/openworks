@@ -7,11 +7,13 @@
 )]
 
 mod memory;
+mod pdf;
 
 use memory::{T0, ok, send};
-use openworks::{Openworks, Response};
+use openworks::Openworks;
 use openworks_core::{Fail, Role, Row, Tx, Value};
 use openworks_db::{AUDIT, EVENT, approvals, clients, job_orders, jobs, members, orgs, projects, rights, sites};
+use pdf::pdf;
 
 #[derive(Clone, Default)]
 struct Store {
@@ -306,23 +308,6 @@ fn issue_is_the_plan_sign_off_with_no_approval_and_received_marks_only_that_revi
         ok(send(&openworks, "/approvals/save-kind", "owner", "job_order plan")),
         "job_order"
     );
-}
-
-fn pdf(response: Response) -> Vec<u8> {
-    let body = ok(response);
-    let encoded = body.strip_prefix("data:application/pdf;base64,").unwrap();
-    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let sextets: Vec<u32> = encoded
-        .bytes()
-        .filter(|&byte| byte != b'=')
-        .map(|byte| u32::try_from(digits.iter().position(|&digit| digit == byte).unwrap()).unwrap())
-        .collect();
-    let mut bytes = Vec::new();
-    for chunk in sextets.chunks(4) {
-        let joined = chunk.iter().fold(0, |joined, sextet| joined << 6 | sextet) << (6 * (4 - chunk.len()));
-        bytes.extend(&joined.to_be_bytes()[1..chunk.len()]);
-    }
-    bytes
 }
 
 fn holds(pdf: &[u8], text: &str) -> bool {
