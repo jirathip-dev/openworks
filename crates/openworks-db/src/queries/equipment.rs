@@ -22,8 +22,14 @@ pub const BOOKING: &str = "select booking_id, equipment_id, job_id, task_id, sta
 /// Cancels a live booking; returns its id when it was live.
 pub const CANCEL: &str = "update works.equipment_bookings set status = 'cancelled' where org_id = $1 and booking_id = $2 and status = 'booked' returning booking_id";
 
-/// Lists the live bookings that meet the days from `$2` to `$3`, thing by thing by tag, then by first day: id, thing, job, task, first and last day.
-pub const TIMELINE: &str = "select b.booking_id, b.equipment_id, b.job_id, b.task_id, b.starts_on, b.ends_on from works.equipment_bookings b join works.equipment e on e.org_id = b.org_id and e.equipment_id = b.equipment_id join works.jobs j on j.org_id = b.org_id and j.job_id = b.job_id where b.org_id = $1 and b.status = 'booked' and b.starts_on <= $3 and b.ends_on >= $2 and ($4::text is null or exists (select 1 from works.project_members m where m.org_id = j.org_id and m.project_id = j.project_id and m.person_id = $4)) order by e.tag, b.starts_on, b.booking_id";
+/// Moves a live booking to the days from `$3` to `$4`; returns its id when it was live.
+pub const MOVE: &str = "update works.equipment_bookings set starts_on = $3, ends_on = $4 where org_id = $1 and booking_id = $2 and status = 'booked' returning booking_id";
+
+/// Swaps a live booking onto the thing `$3`; returns its id when it was live.
+pub const SWAP: &str = "update works.equipment_bookings set equipment_id = $3 where org_id = $1 and booking_id = $2 and status = 'booked' returning booking_id";
+
+/// Lists the live bookings that meet the days from `$2` to `$3`, thing by thing by tag, then by first day: id, thing, job, task, first and last day, and whether another live booking of the thing meets its days.
+pub const TIMELINE: &str = "select b.booking_id, b.equipment_id, b.job_id, b.task_id, b.starts_on, b.ends_on, exists (select 1 from works.equipment_bookings o where o.org_id = b.org_id and o.equipment_id = b.equipment_id and o.booking_id <> b.booking_id and o.status = 'booked' and o.starts_on <= b.ends_on and o.ends_on >= b.starts_on) as clash from works.equipment_bookings b join works.equipment e on e.org_id = b.org_id and e.equipment_id = b.equipment_id join works.jobs j on j.org_id = b.org_id and j.job_id = b.job_id where b.org_id = $1 and b.status = 'booked' and b.starts_on <= $3 and b.ends_on >= $2 and ($4::text is null or exists (select 1 from works.project_members m where m.org_id = j.org_id and m.project_id = j.project_id and m.person_id = $4)) order by e.tag, b.starts_on, b.booking_id";
 
 /// Adds a need of a kind of thing for a job, or a task of it, from one day to another.
 pub const NEED: &str = "insert into works.equipment_needs (org_id, need_id, job_id, task_id, kind, starts_on, ends_on) values ($1, $2, $3, $4, $5, $6, $7)";

@@ -89,8 +89,25 @@ impl Store {
                 let mut rows: Vec<&Row> = self.bookings.iter().filter(|row| live(row)).collect();
                 rows.retain(|row| meets(row, &p[1], &p[2]) && reaches(&row[3], &p[3]));
                 rows.sort_by_key(|row| format!("{:?} {:?}", tag(row), row[5]));
-                rows.into_iter().map(|row| row[1..7].to_vec()).collect()
+                rows.into_iter()
+                    .map(|row| {
+                        let clash = self.bookings.iter().any(|other| {
+                            live(other) && other[2] == row[2] && other[1] != row[1] && meets(other, &row[5], &row[6])
+                        });
+                        [&row[1..7], &[Value::Int(clash.into())]].concat()
+                    })
+                    .collect()
             }
+            equipment::MOVE => change(
+                &mut self.bookings,
+                |row| keyed(p)(row) && live(row),
+                |row| row[5..7].clone_from_slice(&p[2..4]),
+            ),
+            equipment::SWAP => change(
+                &mut self.bookings,
+                |row| keyed(p)(row) && live(row),
+                |row| row[2] = p[2].clone(),
+            ),
             _ => self.need_rows(sql, p),
         }
     }
@@ -147,6 +164,20 @@ fn ok_body((status, body): (u16, String)) -> String {
     body
 }
 
+fn clashing(openworks: &Openworks<&TestHost>) -> Vec<String> {
+    let listed = done(openworks, "timeline", "viewer", "2026-01-01\n2026-01-31");
+    let rest = listed.split(r#"{"id":""#).skip(1);
+    let clashed = rest.filter(|record| record.contains(r#""clash":1"#));
+    clashed
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn today(openworks: &Openworks<&TestHost>, who: &str) -> String {
+    ok(send(openworks, "/today/get", who, "2026-01-05\n2026-01-11"))
+}
+
 fn ids(listed: &str) -> Vec<&str> {
     let rest = listed.split(r#"{"id":""#).skip(1);
     rest.filter_map(|rest| rest.split('"').next()).collect()
@@ -192,12 +223,12 @@ fn a_thing_keeps_its_tag_name_kind_place_holder_job_and_status() {
 }
 
 #[test]
-fn two_live_bookings_of_one_thing_cannot_overlap() {
+fn an_overlapping_booking_is_saved_and_both_bookings_show_as_a_clash_until_one_is_cancelled() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     let van = thing(&openworks, "V-1", "Van");
     let other = thing(&openworks, "V-2", "Van");
-    let book = |thing: &str, days: &str| at(&openworks, "book", "manager", &format!("{thing}\nj2\n\n{days}"));
+    let book = |thing: &str, days: &str| ok_body(at(&openworks, "book", "manager", &format!("{thing}\nj2\n\n{days}")));
 
     let first = ok_body(at(
         &openworks,
@@ -205,17 +236,96 @@ fn two_live_bookings_of_one_thing_cannot_overlap() {
         "member",
         &format!("{van}\nj1\nt1\n2026-01-05\n2026-01-09"),
     ));
+    let second = book(&van, "2026-01-09\n2026-01-12");
+    book(&van, "2026-01-13\n2026-01-14");
+    book(&other, "2026-01-05\n2026-01-09");
 
-    let clash = (400, format!("invalid: V-1 is booked on those days by {first}"));
-    assert_eq!(book(&van, "2026-01-09\n2026-01-12"), clash);
-    assert_eq!(book(&van, "2026-01-01\n2026-01-20"), clash);
-    assert_eq!(book(&van, "2026-01-10\n2026-01-12").0, 200);
-    assert_eq!(book(&other, "2026-01-05\n2026-01-09").0, 200);
-    assert_eq!(at(&openworks, "cancel", "manager", &first), (200, first.clone()));
-    let again = (400, format!("invalid: booking {first} is cancelled"));
-    assert_eq!(at(&openworks, "cancel", "manager", &first), again);
-    assert_eq!(book(&van, "2026-01-05\n2026-01-09").0, 200);
+    assert_eq!(clashing(&openworks), [first.clone(), second.clone()]);
+    let both = format!("equipment_clash\t{first}\t2026-01-05\nequipment_clash\t{second}\t2026-01-09");
+    assert_eq!(today(&openworks, "owner"), both);
+    assert_eq!(today(&openworks, "manager"), both);
+    assert_eq!(
+        today(&openworks, "member"),
+        format!("equipment_clash\t{first}\t2026-01-05")
+    );
+    assert_eq!(today(&openworks, "viewer"), "");
+    assert_eq!(at(&openworks, "cancel", "manager", &second), (200, second.clone()));
+    let again = (400, format!("invalid: booking {second} is cancelled"));
+    assert_eq!(at(&openworks, "cancel", "manager", &second), again);
+    assert_eq!(clashing(&openworks), Vec::<String>::new());
+    assert_eq!(today(&openworks, "owner"), "");
     assert_eq!(host.store().trail.events.len(), 7);
+}
+
+#[test]
+fn a_swap_moves_a_booking_only_onto_a_thing_of_its_kind_free_for_all_its_days() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let van = thing(&openworks, "V-1", "Van");
+    let spare = thing(&openworks, "V-2", "Van");
+    let busy = thing(&openworks, "V-3", "Van");
+    let lift = thing(&openworks, "L-1", "Lift");
+    let book = |thing: &str, days: &str| done(&openworks, "book", "owner", &format!("{thing}\nj2\n\n{days}"));
+    let first = book(&van, "2026-01-05\n2026-01-09");
+    let second = book(&van, "2026-01-08\n2026-01-12");
+    let last_day = book(&busy, "2026-01-12\n2026-01-12");
+    let swap = |who: &str, to: &str| at(&openworks, "swap", who, &format!("{second}\n{to}"));
+
+    let taken = (400, format!("invalid: V-3 is booked on those days by {last_day}"));
+    assert_eq!(swap("manager", &busy), taken);
+    assert_eq!(swap("manager", &lift), (400, "invalid: L-1 is not a Van".to_owned()));
+    assert_eq!(swap("member", &spare).0, 404);
+    assert_eq!(clashing(&openworks), [first.clone(), second.clone()]);
+    assert_eq!(swap("manager", &spare), (200, second.clone()));
+
+    let swapped = host
+        .store()
+        .bookings
+        .iter()
+        .find(|row| row[1] == text(&second))
+        .unwrap()[2]
+        .clone();
+    assert_eq!(swapped, text(&spare));
+    assert_eq!(clashing(&openworks), Vec::<String>::new());
+    assert_eq!(today(&openworks, "owner"), "");
+    done(&openworks, "cancel", "owner", &first);
+    let cancelled = (400, format!("invalid: booking {first} is cancelled"));
+    assert_eq!(at(&openworks, "swap", "owner", &format!("{first}\n{spare}")), cancelled);
+}
+
+#[test]
+fn a_move_changes_a_bookings_days_and_its_clash_is_checked_again() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let van = thing(&openworks, "V-1", "Van");
+    let first = done(
+        &openworks,
+        "book",
+        "owner",
+        &format!("{van}\nj1\n\n2026-01-05\n2026-01-09"),
+    );
+    let second = done(
+        &openworks,
+        "book",
+        "owner",
+        &format!("{van}\nj2\n\n2026-01-08\n2026-01-12"),
+    );
+    let move_to = |who: &str, days: &str| at(&openworks, "move", who, &format!("{second}\n{days}"));
+
+    assert_eq!(clashing(&openworks), [first.clone(), second.clone()]);
+    assert_eq!(move_to("manager", "2026-01-10\n2026-01-12"), (200, second.clone()));
+    assert_eq!(clashing(&openworks), Vec::<String>::new());
+    assert_eq!(today(&openworks, "owner"), "");
+    assert_eq!(move_to("manager", "2026-01-09\n2026-01-10"), (200, second.clone()));
+    assert_eq!(clashing(&openworks), [first.clone(), second.clone()]);
+    assert_eq!(
+        today(&openworks, "owner"),
+        format!("equipment_clash\t{first}\t2026-01-05\nequipment_clash\t{second}\t2026-01-09")
+    );
+    let order = (400, "invalid: 2026-01-08 is before 2026-01-09".to_owned());
+    assert_eq!(move_to("manager", "2026-01-09\n2026-01-08"), order);
+    assert_eq!(move_to("member", "2026-01-20\n2026-01-21").0, 404);
+    assert_eq!(move_to("viewer", "2026-01-20\n2026-01-21").0, 403);
 }
 
 #[test]
@@ -252,14 +362,14 @@ fn a_need_stays_open_until_a_booking_of_its_kind_fills_it() {
             r#"[{{"id":"{need}","job_id":"j1","task_id":"t1","kind":"Van","starts_on":"2026-01-05","ends_on":"2026-01-09","ext":{{}}}}]"#
         )
     );
-    let kind = (400, "invalid: L-1 is not of the kind the need names".to_owned());
+    let kind = (400, "invalid: L-1 is not a Van".to_owned());
     assert_eq!(at(&openworks, "fill", "manager", &format!("{need}\n{lift}")), kind);
     let booking = done(&openworks, "fill", "manager", &format!("{need}\n{van}"));
     assert_eq!(done(&openworks, "needs", "viewer", ""), "[]");
     assert_eq!(
         done(&openworks, "timeline", "viewer", "2026-01-01\n2026-01-31"),
         format!(
-            r#"[{{"id":"{booking}","equipment_id":"{van}","job_id":"j1","task_id":"t1","starts_on":"2026-01-05","ends_on":"2026-01-09","ext":{{}}}}]"#
+            r#"[{{"id":"{booking}","equipment_id":"{van}","job_id":"j1","task_id":"t1","starts_on":"2026-01-05","ends_on":"2026-01-09","clash":0,"ext":{{}}}}]"#
         )
     );
     let filled = (400, format!("invalid: need {need} is booked"));

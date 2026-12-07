@@ -1,6 +1,6 @@
 use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word};
 use openworks_db::approvals::{KIND, PENDING};
-use openworks_db::equipment::NEEDS;
+use openworks_db::equipment::{NEEDS, TIMELINE};
 use openworks_db::jobs::BOARD;
 use openworks_db::reports::{RAISED, UNDECIDED};
 use openworks_db::seats::{BOOKED, LIST as SEATS};
@@ -10,11 +10,11 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
-    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, RAISED, UNDECIDED, PENDING, KIND],
+    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, UNDECIDED, PENDING, KIND],
     get,
 );
 
@@ -33,6 +33,11 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
                 if matches!(field(job, count), Some(Value::Int(n)) if *n > 0) {
                     items.push(vec![text(kind), text(&job.id.0), text(&starts)]);
                 }
+            }
+        }
+        for booking in crate::equipment::bookings(who, tx, from, to, Word::Write)? {
+            if cell(&booking, 6) == Value::Int(1) {
+                items.push(vec![text("equipment_clash"), cell(&booking, 0), cell(&booking, 4)]);
             }
         }
     }
