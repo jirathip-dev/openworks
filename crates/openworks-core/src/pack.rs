@@ -1,4 +1,4 @@
-use crate::{App, Declaration, Fail, Id, Right, Tx, Type, Value, Version, Who};
+use crate::{App, Declaration, Fail, Id, Inspecting, Right, Tx, Type, Value, Version, Who};
 
 /// The body of an extension: its values for each record id it knows, in its field order.
 pub type Extender = fn(&Who, &mut dyn Tx, &[Id]) -> Result<Vec<(Id, Vec<Value>)>, Fail>;
@@ -29,7 +29,7 @@ pub struct Print {
     pub template: &'static str,
 }
 
-/// What a pack bundles: rights, extensions, hooks, approval kinds, routes, prints and phone apps.
+/// What a pack bundles: rights, extensions, hooks, approval kinds, routes, prints, phone apps and what it adds to inspections.
 #[derive(Default)]
 pub struct Pack {
     pub rights: Vec<Right>,
@@ -38,6 +38,7 @@ pub struct Pack {
     pub approvals: Vec<Approval>,
     pub mounts: Vec<Mount>,
     pub prints: Vec<Print>,
+    pub inspecting: Inspecting,
     pub apps: Vec<App>,
 }
 

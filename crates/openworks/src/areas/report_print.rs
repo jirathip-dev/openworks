@@ -1,4 +1,4 @@
-use openworks_core::{Call, Declaration, Fail, Mount, Reach, Row, Tx, Value, Word};
+use openworks_core::{Call, Declaration, Fail, Mount, Reach, Tx, Value, Word};
 use openworks_db::reports::{
     GET, ISSUES as ISSUES_SQL, PHOTOS as PHOTOS_SQL, PLAN, PRINTED_HOURS, PRINTED_PROGRESS, WEATHER as WEATHER_SQL,
 };
@@ -8,6 +8,7 @@ use crate::clients::org;
 use crate::jobs::job;
 use crate::projects::{plain, text};
 use crate::reports::report;
+use crate::router::print::{Field, items, render, shown};
 
 /// Prints the report with the body's id as plain text from its template: its day, version, hours, progress, weather, issues, photos and its plan for the next days.
 pub const PRINT: Declaration = openworks_core::read!(
@@ -76,62 +77,6 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         ),
     ];
     render(TEMPLATE, &fields)
-}
-
-pub(crate) enum Field {
-    Text(String),
-    List(Vec<Fields>),
-}
-
-pub(crate) type Fields = Vec<(&'static str, Field)>;
-
-fn items(rows: &[Row], mut item: impl FnMut(&Row) -> Vec<(&'static str, String)>) -> Vec<Fields> {
-    rows.iter()
-        .map(|row| {
-            item(row)
-                .into_iter()
-                .map(|(name, value)| (name, Field::Text(value)))
-                .collect()
-        })
-        .collect()
-}
-
-pub(crate) fn render(template: &str, fields: &Fields) -> Result<String, Fail> {
-    let broken = |tag: &str| Fail::Store(format!("the print template has no field {tag}"));
-    let mut printed = String::new();
-    let mut rest = template;
-    while let Some((before, after)) = rest.split_once("{{") {
-        printed.push_str(before);
-        let (tag, after) = after.split_once("}}").ok_or_else(|| broken(after))?;
-        let name = tag.strip_prefix('#').unwrap_or(tag);
-        let field = fields.iter().find(|(key, _)| *key == name).map(|(_, field)| field);
-        rest = match field {
-            Some(Field::Text(value)) if name == tag => {
-                printed.push_str(value);
-                after
-            }
-            Some(Field::List(items)) if name != tag => {
-                let (inner, after) = after
-                    .split_once(&format!("{{{{/{name}}}}}"))
-                    .ok_or_else(|| broken(tag))?;
-                for item in items {
-                    printed.push_str(&render(inner, item)?);
-                }
-                after
-            }
-            _ => return Err(broken(tag)),
-        };
-    }
-    printed.push_str(rest);
-    Ok(printed)
-}
-
-pub(crate) fn shown(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Text(text)) => text.clone(),
-        Some(Value::Int(int)) => int.to_string(),
-        _ => String::new(),
-    }
 }
 
 pub(crate) fn int(value: Option<&Value>) -> i64 {

@@ -2,6 +2,7 @@ use openworks_core::{Call, Declaration, Fail, Mount, Needs, Reach, Record, Right
 use openworks_db::approvals::{KIND, PENDING};
 use openworks_db::deliveries::DUE;
 use openworks_db::equipment::{NEEDS, TIMELINE};
+use openworks_db::inspections::MINE;
 use openworks_db::jobs::BOARD;
 use openworks_db::reports::{RAISED, SHIFTS};
 use openworks_db::seats::{BOOKED, LIST as SEATS};
@@ -11,11 +12,11 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day), `inspection` they started and have not finished (its template's name).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
-    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, SHIFTS, PENDING, KIND, DUE],
+    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, SHIFTS, PENDING, KIND, DUE, MINE],
     get,
 );
 
@@ -63,6 +64,9 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     }
     for delivery in tx.run(DUE, &[org(who), text(&who.person.0), text(from), text(to)])? {
         items.push(vec![text("delivery"), cell(&delivery, 0), cell(&delivery, 1)]);
+    }
+    for inspection in tx.run(MINE, &[org(who), text(&who.person.0)])? {
+        items.push(vec![text("inspection"), cell(&inspection, 0), cell(&inspection, 1)]);
     }
     Ok(tabbed(&items))
 }

@@ -1,4 +1,7 @@
-use openworks_core::{Approval, Extension, Fail, Hook, Id, Mount, Pack, Print, Reach, Right, Tx, Type, Value, Who};
+use openworks_core::{
+    Answer, Answered, Approval, Checklist, Extension, Fail, Finding, Hook, Id, Inspecting, Item, ItemKind, Mount, Pack,
+    Print, Reach, Right, Takes, Tx, Type, Value, Who,
+};
 
 /// Counts the changes in each org's event log.
 pub const CHANGES: &str = "select org_id, count(*) from works.events where org_id = $1 group by org_id";
@@ -21,7 +24,35 @@ pub const HANDOVER: Right = Right::Pack("example.handover");
 /// Refuses a change whose body is longer than this many bytes.
 pub const LONGEST: usize = 4096;
 
-/// The example pack: one right, extension, hook, approval kind, route and print.
+const CHECKLIST: Checklist = Checklist {
+    key: "example.handover",
+    name: "Handover",
+    version: 1,
+    items: &[
+        Item {
+            key: "clear",
+            kind: "pass_fail",
+            label: "Area left clear",
+            guidance: "",
+        },
+        Item {
+            key: "filled",
+            kind: "example.percent",
+            label: "Store filled, %",
+            guidance: "Read the gauge",
+        },
+        Item {
+            key: "seen",
+            kind: "photo",
+            label: "Photo of the area",
+            guidance: "",
+        },
+    ],
+};
+
+const SHORT: &str = "#set document(title: \"Handover \" + data.number)\n#data.number #data.template\n\n#for item in data.items [#item.label: #item.answer #for flag in item.flags [(#flag.flag)] \\ ]";
+
+/// The example pack: one right, extension, hook, approval kind, route, print, item kind, checklist and check.
 pub fn pack() -> Pack {
     Pack {
         rights: vec![HANDOVER],
@@ -33,11 +64,26 @@ pub fn pack() -> Pack {
             signature: true,
         }],
         mounts: vec![Mount::new("/example", "example").operation(&WHOAMI, Reach::Org)],
-        prints: vec![Print {
-            key: "example.summary",
-            record: "orgs",
-            template: "#data.name: #data.ext.example.changes changes",
-        }],
+        prints: vec![
+            Print {
+                key: "example.summary",
+                record: "orgs",
+                template: "#data.name: #data.ext.example.changes changes",
+            },
+            Print {
+                key: "example.inspection",
+                record: "inspections",
+                template: SHORT,
+            },
+        ],
+        inspecting: Inspecting {
+            kinds: vec![ItemKind {
+                key: "example.percent",
+                takes: Takes::Number,
+            }],
+            checklists: vec![CHECKLIST],
+            checks: vec![within],
+        },
         apps: Vec::new(),
     }
 }
@@ -61,4 +107,16 @@ fn changes(who: &Who, tx: &mut dyn Tx, _: &[Id]) -> Result<Vec<(Id, Vec<Value>)>
             _ => Err(Fail::Store("a change count row is its org and count".to_owned())),
         })
         .collect()
+}
+
+fn within(answered: &Answered) -> Finding {
+    match (answered.kind, answered.answer) {
+        ("example.percent", Answer::Number(n)) if !(0.0..=100.0).contains(&n) => {
+            Finding::Refused("a percent is from 0 to 100".to_owned())
+        }
+        ("example.percent", Answer::Number(n)) if answered.checklist == CHECKLIST.key && n < 20.0 => {
+            Finding::Flagged("under 20%: tell the site lead".to_owned())
+        }
+        _ => Finding::Fine,
+    }
 }

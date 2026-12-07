@@ -118,6 +118,15 @@ tables! {
     "record_versions": ["record", "record_id", "number", "person_id", "operation", "at", "restores", "fields"],
     "team_rights": ["team_id", "right_key"],
     "member_rights": ["email", "right_key"],
+    "inspection_templates": ["template_id", "name", "version", "items"],
+    "inspections": [
+        "inspection_id", "number", "site_id", "job_id", "template_key", "template_name", "template_version",
+        "inspector", "status", "started_at", "finished_at", "signature", "version"
+    ],
+    "inspection_items": [
+        "inspection_id", "item_key", "line", "kind", "label", "guidance", "answer", "note", "flag", "answered_at"
+    ],
+    "inspection_photos": ["attachment_id", "inspection_id", "item_key"],
     "report_plan": ["report_id", "task_id", "note"],
     "document_types": ["type_key", "name", "sort"],
     "worker_documents": [

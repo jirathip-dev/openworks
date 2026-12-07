@@ -1,0 +1,32 @@
+{
+  "number": {"type": "string"},
+  "status": {"type": "string"},
+  "template": {"type": "string"},
+  "template_version": {"type": "string"},
+  "site": {"type": "string"},
+  "address": {"type": "string"},
+  "job": {"type": "string"},
+  "inspector": {"type": "string"},
+  "started": {"type": "string"},
+  "flagged": {"type": "string"},
+  "items": {"type": "array", "items": {"type": "object", "properties": {
+    "line": {"type": "string"},
+    "label": {"type": "string"},
+    "guidance": {"type": "string"},
+    "kind": {"type": "string"},
+    "answer": {"type": "string"},
+    "notes": {"type": "array", "items": {"type": "object", "properties": {
+      "note": {"type": "string"}
+    }}},
+    "flags": {"type": "array", "items": {"type": "object", "properties": {
+      "flag": {"type": "string"}
+    }}},
+    "photos": {"type": "array", "items": {"type": "object", "properties": {
+      "photo": {"type": "string", "format": "image"}
+    }}}
+  }}},
+  "signed": {"type": "array", "items": {"type": "object", "properties": {
+    "at": {"type": "string"},
+    "signature": {"type": "string", "format": "image"}
+  }}}
+}

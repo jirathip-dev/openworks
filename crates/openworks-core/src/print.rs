@@ -119,3 +119,11 @@ fn failed(errors: &[SourceDiagnostic]) -> Fail {
     let messages: Vec<&str> = errors.iter().map(|error| error.message.as_str()).collect();
     Fail::Invalid(format!("the print did not render: {}", messages.join("; ")))
 }
+
+/// What a field of a print's data is: text, an image file, or a list of items with fields of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Text,
+    Image,
+    List(&'static [(&'static str, Shape)]),
+}

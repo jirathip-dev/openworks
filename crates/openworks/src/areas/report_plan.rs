@@ -5,8 +5,9 @@ use openworks_db::{jobs, tasks, versions};
 use crate::clients::org;
 use crate::jobs::job;
 use crate::projects::{plain, records, text};
-use crate::report_print::{Field, Fields, int, shown};
+use crate::report_print::int;
 use crate::reports::{editable, edited, on_job, report};
+use crate::router::print::{Field, Fields, shown};
 
 /// Lists the job's live tasks in planner order, and any archived one the report with the body's id plans next, as records of kind `report_plan`: name, first and last planned day, when that is from the report's work day, and the note, null on a task it does not plan next.
 pub const PLAN: Declaration = openworks_core::list!(

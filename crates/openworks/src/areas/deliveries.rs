@@ -10,7 +10,7 @@ use openworks_db::{jobs, orgs, sites};
 use crate::clients::{changed, org};
 use crate::jobs::date;
 use crate::projects::{first, plain, records, text};
-use crate::report_print::shown;
+use crate::router::print::{moment, shown};
 
 /// Plans a delivery from `source`, `reference`, `site_id`, `job_id` (one at least), the driver's member email and `day` lines, then one tab-separated `what`, `how many` and `unit` line each; a source's reference is refused twice; answers its id.
 pub const CREATE: Declaration = openworks_core::create!(
@@ -253,29 +253,6 @@ fn proof(
         "signature": shown(signed.get(1)),
         "photos": photos,
     }))
-}
-
-pub(crate) fn moment(ms: i64) -> String {
-    let seconds = ms.div_euclid(1000);
-    let (days, clock) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted - era * 146_097;
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        clock / 3600,
-        clock % 3600 / 60
-    )
 }
 
 pub(crate) fn mount() -> Mount {

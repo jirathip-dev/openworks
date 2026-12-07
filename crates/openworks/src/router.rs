@@ -2,22 +2,25 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use openworks_core::{
-    App, Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Kind, Mount, Needs, Pack, Print,
-    Reach, Right, Rights, Role, Row, Tx, Value, Who,
+    App, Approval, Call, Change, Declaration, Extension, Fail, Handler, Hook, Id, Inspecting, Kind, Mount, Needs, Pack,
+    Print, Reach, Right, Rights, Role, Tx, Value, Who,
 };
 
 pub use apps::Served;
+use declared::Declared;
 pub(crate) use kept::{Basis, Kept};
 pub use openworks_core::{Files, Offer, Via};
 pub(crate) use series::UtcOffset;
 pub use series::{Period, Series};
 
 mod apps;
+mod declared;
 mod due;
 mod idempotency;
 pub(crate) mod json;
 pub(crate) mod kept;
 mod mcp;
+pub(crate) mod print;
 mod rights;
 mod series;
 
@@ -69,6 +72,7 @@ pub struct Response {
 pub enum Refused {
     DuplicatePath(String),
     Unscoped(Vec<&'static str>),
+    DuplicateKey(String),
     UndeclaredRight(&'static str),
     DuplicateRight(&'static str),
     AppPath { path: String, app: String },
@@ -99,12 +103,13 @@ pub struct Builder<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    inspecting: Inspecting,
     rights: Vec<Right>,
     apps: Vec<App>,
 }
 
 impl<H: Host> Builder<H> {
-    /// Adds a pack: its rights, mounts, hooks, extensions, approval kinds, prints and apps.
+    /// Adds a pack: its rights, mounts, hooks, extensions, approval kinds, prints, apps and what it adds to inspections.
     #[must_use]
     pub fn pack(mut self, pack: Pack) -> Self {
         self.rights.extend(pack.rights);
@@ -113,6 +118,7 @@ impl<H: Host> Builder<H> {
         self.extensions.extend(pack.extensions);
         self.approvals.extend(pack.approvals);
         self.prints.extend(pack.prints);
+        self.inspecting.add(pack.inspecting);
         self.apps.extend(pack.apps);
         self
     }
@@ -138,8 +144,11 @@ impl<H: Host> Builder<H> {
         self
     }
 
-    /// Routes every mounted operation; refuses a duplicate path, a right declared twice or needed undeclared, an unscoped query or an app at a path in use.
+    /// Routes every mounted operation; refuses a duplicate path, a right declared twice or needed undeclared, an item kind or checklist key held twice, an unscoped query or an app at a path in use.
     pub fn build(self) -> Result<Openworks<H>, Refused> {
+        if let Some(key) = self.inspecting.held_twice() {
+            return Err(Refused::DuplicateKey(key.to_owned()));
+        }
         rights::declared(&self.rights, &self.mounts, &self.approvals)?;
         let mut routes = HashMap::new();
         for mount in &self.mounts {
@@ -163,6 +172,7 @@ impl<H: Host> Builder<H> {
             extensions: self.extensions,
             approvals: self.approvals,
             prints: self.prints,
+            inspecting: self.inspecting,
             rights: self.rights,
             apps: self.apps,
         };
@@ -179,6 +189,7 @@ pub struct Openworks<H> {
     extensions: Vec<&'static Extension>,
     approvals: Vec<Approval>,
     prints: Vec<Print>,
+    inspecting: Inspecting,
     rights: Vec<Right>,
     apps: Vec<App>,
 }
@@ -194,6 +205,7 @@ impl<H: Host> Openworks<H> {
             extensions: Vec::new(),
             approvals: Vec::new(),
             prints: Vec::new(),
+            inspecting: Inspecting::default(),
             rights: Right::CORE.to_vec(),
             apps: crate::APPS.to_vec(),
         }
@@ -396,6 +408,8 @@ impl<H: Host> Openworks<H> {
                 rights: &self.rights,
                 operation: &operation,
                 kept: &|version| kept.borrow_mut().push(version),
+                inspecting: &self.inspecting,
+                prints: &self.prints,
             };
             let answer = self.run(declaration, &call, tx, &mut change.body)?;
             change.kept = kept.take();
@@ -550,35 +564,6 @@ impl Files for Sent<'_> {
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Fail> {
         self.files.get(key)
-    }
-}
-
-struct Declared<'a> {
-    tx: &'a mut dyn Tx,
-    queries: &'static [&'static str],
-    stored: Option<String>,
-}
-
-impl<'a> Declared<'a> {
-    fn new(tx: &'a mut dyn Tx, queries: &'static [&'static str]) -> Self {
-        Self {
-            tx,
-            queries,
-            stored: None,
-        }
-    }
-}
-
-impl Tx for Declared<'_> {
-    fn run(&mut self, sql: &'static str, params: &[Value]) -> Result<Vec<Row>, Fail> {
-        if !self.queries.contains(&sql) {
-            return Err(Fail::Undeclared(sql));
-        }
-        let rows = self.tx.run(sql, params)?;
-        if sql == openworks_db::attachments::ADD {
-            self.stored = Some(json::stored_file(params));
-        }
-        Ok(rows)
     }
 }
 

@@ -1,0 +1,14 @@
+Inspection {{number}}
+{{template}}, version {{template_version}}
+{{site}} {{address}} {{job}}
+Inspector: {{inspector}}
+{{status}}, started {{started}}
+Flagged: {{flagged}}
+
+{{#items}}{{line}}. {{label}}: {{answer}}
+{{#notes}}   Note: {{note}}
+{{/notes}}{{#flags}}   Flagged: {{flag}}
+{{/flags}}{{#photos}}   Photo: {{photo}}
+{{/photos}}{{/items}}
+{{#signed}}Signed {{at}}: {{signature}}
+{{/signed}}

@@ -175,7 +175,10 @@ fn the_pack_brings_its_route_approval_kind_and_print() {
         .iter()
         .map(|print| (print.key, print.record))
         .collect();
-    assert_eq!(prints, [("example.summary", "orgs")]);
+    assert_eq!(
+        prints,
+        [("example.summary", "orgs"), ("example.inspection", "inspections")]
+    );
 }
 
 #[test]
