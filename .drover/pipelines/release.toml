@@ -1,0 +1,8 @@
+on = ["merge"]
+branch = ["main"]
+
+[[step]]
+name = "tag"
+heavy = false
+reuse = false
+run = "sh scripts/release-tag.sh"

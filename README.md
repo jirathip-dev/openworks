@@ -58,14 +58,14 @@ GitHub-hosted runners, with read-only permissions; a fork's pull request gets no
 
 ## Releases
 
-The four crates and `openworks-web` share one version, the workspace's in `Cargo.toml`. Pushing the tag `v<version>` to
-the GitLab mirror runs the `release` job in `.gitlab-ci.yml`, the only job that runs on GitLab.com: it publishes
-`openworks-core`, `openworks-db`, `openworks-server` and `openworks` to crates.io and `openworks-web` to npm from that
-tag, skipping a package whose version is there already. It publishes tokenless, no stored registry token: add a GitLab
-trusted publisher for project `guyjrt/openworks` and CI file `.gitlab-ci.yml`, no environment, on crates.io for each of
-the four crates and on npm for `openworks-web`. The `local/publish` gate dry-runs both publishes on every pull request.
-The `local/surface` gate fails a change that drops or changes a public Rust item, a `web` declaration or a `contract`
-entry of the last release unless the version is a breaking one.
+All packages share the workspace version in `Cargo.toml`, and a release is a tag, never a branch head. A merge into
+`main` runs `.drover/pipelines/release.toml`, which tags that merge commit `v<version>` in the local forge unless the
+tag exists (on a commit off `main` it fails, naming the tag and both shas); nothing tags `staging` or another branch.
+The mirror push carries the tag to GitLab, whose tag-only `release` job in `.gitlab-ci.yml` publishes the four crates
+to crates.io and `openworks-web` to npm, tokenless through trusted publishers for project `guyjrt/openworks`.
+`local/publish` dry-runs both publishes on every pull request; `local/surface` fails a non-breaking version that drops
+or changes a public item of the last release. There is no installer and no self-updater: users install from crates.io
+or npm and verify the registries' integrity (crates.io checksums, npm integrity hashes plus provenance).
 
 ## Branch protection
 
