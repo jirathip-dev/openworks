@@ -1,5 +1,5 @@
 {
-  "ignore": ["docs/design/**"],
+  "ignore": ["docs/design/**", "deploy/**"],
   "workspaces": {
     ".": {
       "entry": ["crates/openworks-site/shots.mjs"]

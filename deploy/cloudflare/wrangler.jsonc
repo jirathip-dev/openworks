@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "openworks",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Openworks"] }],
+  "env": {
+    "preview": {
+      "name": "openworks-preview",
+      "containers": [{ "class_name": "Openworks", "image": "../../Dockerfile", "image_build_context": "../..", "instance_type": "basic", "max_instances": 1 }],
+      "durable_objects": { "bindings": [{ "name": "OPENWORKS", "class_name": "Openworks" }] }
+    },
+    "demo": {
+      "name": "openworks-demo",
+      "containers": [{ "class_name": "Openworks", "image": "../../Dockerfile", "image_build_context": "../..", "instance_type": "basic", "max_instances": 2 }],
+      "durable_objects": { "bindings": [{ "name": "OPENWORKS", "class_name": "Openworks" }] },
+      "triggers": { "crons": ["0 19 * * *"] }
+    }
+  }
+}

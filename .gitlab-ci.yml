@@ -60,3 +60,43 @@ pages:
   artifacts:
     paths:
       - public
+
+.cloudflare:
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+    WRANGLER_SEND_METRICS: "false"
+  timeout: 45m
+  script:
+    - |
+      url="$(printenv "$DATABASE_URL_VAR" || true)"
+      if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "$url" ]; then
+        echo "Cloudflare not configured: set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and $DATABASE_URL_VAR to deploy openworks-$APP"
+        exit 0
+      fi
+      apk add --no-cache nodejs npm
+      npm --prefix deploy/cloudflare ci --no-audit --no-fund
+      secrets="$(mktemp)"
+      trap 'rm -f "$secrets"' EXIT
+      OPENWORKS_DATABASE_URL="$url" node -e 'const url = process.env.OPENWORKS_DATABASE_URL; const tls = url.includes("sslmode=") ? url : `${url}${url.includes("?") ? "&" : "?"}sslmode=require`; require("fs").writeFileSync(process.argv[1], JSON.stringify({ OPENWORKS_DATABASE_URL: tls }), { mode: 0o600 });' "$secrets"
+      cd deploy/cloudflare
+      npx wrangler deploy --env "$APP" --containers-rollout immediate --secrets-file "$secrets"
+
+deploy-preview:
+  extends: .cloudflare
+  rules:
+    - if: $CI_COMMIT_BRANCH == "staging"
+  variables:
+    APP: preview
+    DATABASE_URL_VAR: NEON_PREVIEW_DATABASE_URL
+
+deploy-demo:
+  extends: .cloudflare
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  variables:
+    APP: demo
+    DATABASE_URL_VAR: NEON_DEMO_DATABASE_URL

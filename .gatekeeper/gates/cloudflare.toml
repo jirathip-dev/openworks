@@ -1,0 +1,6 @@
+about = "the Cloudflare Worker and wrangler.jsonc that deploy preview and demo: wrangler deploy --dry-run for each app, without building the image"
+fix = "run the gate's command and fix the wrangler.jsonc key or Worker code it names"
+budget_secs = 120
+paths = ["deploy/cloudflare/**", "Dockerfile"]
+run = "npm --prefix deploy/cloudflare ci --no-audit --no-fund && cd deploy/cloudflare && for app in preview demo; do WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --containers-rollout none --env \"$app\" --outdir \"$(mktemp -d)\" || exit 1; done"
+leg = "surface"

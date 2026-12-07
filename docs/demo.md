@@ -23,24 +23,10 @@ about 190 KB of the database, so 200 of them take about 40 MB.
 - `openworks-server demo-reset` wipes every org, member and sign-in and marks the database again, in one transaction.
   It refuses a database the demo seed never marked.
 
-## Deploys on Fly
+## Deploys
 
-The `Dockerfile` builds the server; its container runs `migrate`, then `serve` with `DEMO_MODE=1`. Two apps run it,
-each from its own config, `fly/openworks-demo.toml` and `fly/openworks-preview.toml`: one machine, stopped when
-idle, no autoscale.
-
-- `openworks-demo` (`openworks-demo.fly.dev`) from each new main head: the hero's "Try it";
-- `openworks-preview` (`openworks-preview.fly.dev`) from each new staging head: "Preview next release".
-
-`.drover/pipelines/deploy-demo.toml` and `.drover/pipelines/deploy-preview.toml` run on our hosts: an `approve` step
-waits for the owner's run card, then `scripts/fly-deploy.sh` builds on Fly's remote builder (`fly deploy
---remote-only`) with only that app's deploy token (`FLY_DEMO_DEPLOY_TOKEN`, `FLY_PREVIEW_DEPLOY_TOKEN`). The database
-URL is the app's Fly secret `OPENWORKS_DATABASE_URL`; a URL with `sslmode=require` (Neon's) connects over TLS.
-
-## Nightly reset on Fly
-
-Each deploy replaces the app's `nightly-reset` machine with one on the new image: Fly starts it once a day, it runs
-`openworks-server demo-reset` with the app's secrets and exits. `fly machine list --app <app>` shows it.
+The preview (each new staging head) and the demo (each new main head, the hero's "Try it") run on Cloudflare
+Containers, and the demo resets every night: see [deploy.md](deploy.md).
 
 ## The hero site
 
