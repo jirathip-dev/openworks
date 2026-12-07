@@ -24,7 +24,7 @@ const SEED: [&str; 8] = [
     "insert into works.jobs (org_id, job_id, project_id, number, status, planned_start, planned_end) values ($1, 'j1', 'p1', 'J-1', 'open', '2026-01-05', '2026-01-09'), ($1, 'j2', 'p2', 'J-2', 'open', '2026-01-05', '2026-01-09')",
     "insert into works.project_members (org_id, project_id, person_id, role_key) values ($1, 'p1', 'person:member@o.test', 'lead')",
     "insert into works.workers (org_id, worker_id, name, person_id) values ($1, 'ada', 'Ada', 'person:ada@o.test')",
-    "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, 'r1', 'j1', '2026-01-06', 'R-1', 'submitted', 1)",
+    "insert into works.daily_reports (org_id, report_id, job_id, day, number, version) values ($1, 'r1', 'j1', '2026-01-06', 'R-1', 1)",
 ];
 
 const OWNER: &str = "owner@o.test";
@@ -142,7 +142,6 @@ fn waiting_today(openworks: &Openworks<&Signed>, who: &str) -> BTreeSet<String> 
         .lines()
         .filter_map(|line| match line.split('\t').collect::<Vec<_>>()[..] {
             ["approval", id, _] => Some(format!("/approvals/{id}")),
-            ["submitted", id, _] => Some(format!("/reports/{id}")),
             _ => None,
         })
         .collect()
@@ -225,10 +224,9 @@ fn assigned_and_clashing(openworks: &Openworks<&Signed>, seen: &Seen) -> String 
         ["person:ada@o.test assigned"],
         "the pack's after_commit sees the item's change and its recipient"
     );
-    assert_eq!(
-        recipients(seen, "/reports/r1"),
-        ["person:manager@o.test waiting", "person:owner@o.test waiting"]
-    );
+    assert_eq!(recipients(seen, "/reports/r1"), Vec::<String>::new());
+    let today = ok(openworks, "/today/get", OWNER, "2026-01-01\n2026-12-31");
+    assert!(!today.contains("r1"), "{today}");
     agree(openworks);
 
     let second = ok(openworks, "/seats/save", OWNER, "\nj2\nLead\nada\n");
@@ -281,7 +279,6 @@ fn waiting_and_mentioned(openworks: &Openworks<&Signed>, seen: &Seen) -> String 
 
 fn resolved(openworks: &Openworks<&Signed>, asked: &str, second: &str) {
     ok(openworks, "/approvals/decide", MANAGER, &format!("{asked} yes"));
-    ok(openworks, "/daily-reports/approve", MANAGER, "r1");
     ok(openworks, "/seats/set-days", OWNER, second);
     for who in [OWNER, MANAGER, MEMBER] {
         assert!(links(openworks, who, "waiting").is_empty(), "{who}");

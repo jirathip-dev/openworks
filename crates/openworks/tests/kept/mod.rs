@@ -15,15 +15,7 @@ fn number(row: &Row) -> i64 {
 impl Versions {
     /// Answers the query if it is one of the versions table's, else none; a number kept twice panics as the key refuses it.
     pub fn run(&mut self, sql: &str, p: &[Value]) -> Option<Vec<Row>> {
-        if ![
-            versions::LIST,
-            versions::GET,
-            versions::LATEST,
-            versions::KEEP,
-            versions::FORGET,
-        ]
-        .contains(&sql)
-        {
+        if ![versions::LIST, versions::GET, versions::LATEST, versions::KEEP].contains(&sql) {
             return None;
         }
         let mut of: Vec<Row> = self.0.iter().filter(|row| row[..3] == p[..3]).cloned().collect();
@@ -56,10 +48,6 @@ impl Versions {
             versions::KEEP => {
                 assert!(!of.iter().any(|row| row[3] == p[3]), "version {:?} kept twice", p[3]);
                 self.0.push(p.to_vec());
-                Vec::new()
-            }
-            versions::FORGET => {
-                self.0.retain(|row| row[..3] != p[..3]);
                 Vec::new()
             }
             _ => Vec::new(),

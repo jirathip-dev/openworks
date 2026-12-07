@@ -3,7 +3,7 @@ use openworks_db::approvals::{KIND, PENDING};
 use openworks_db::deliveries::DUE;
 use openworks_db::equipment::{NEEDS, TIMELINE};
 use openworks_db::jobs::BOARD;
-use openworks_db::reports::{RAISED, SHIFTS, UNDECIDED};
+use openworks_db::reports::{RAISED, SHIFTS};
 use openworks_db::seats::{BOOKED, LIST as SEATS};
 use openworks_db::tasks::LIST as TASKS;
 
@@ -11,11 +11,11 @@ use crate::clients::{lines, org};
 use crate::files::lines as tabbed;
 use crate::projects::{plain, reaching, text};
 
-/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `draft` and `submitted` on a report up to `to` (its day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
+/// Reads what the caller has to do over the body's `from` and `to` day lines, a `kind id detail` line each, tab-separated: `open_seat` and `clash` on a job starting in those days (its start) or with a worker's reported hours overlapping on one of them (that day), `equipment_clash` on a live booking meeting those days that another live booking of its thing meets (its first day), `approval` on one of a known kind waiting on them (its kind), `delivery` planned for them to drive in those days (its day).
 pub const GET: Declaration = openworks_core::read!(
     "get",
     needs: Read,
-    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, SHIFTS, UNDECIDED, PENDING, KIND, DUE],
+    queries: [BOARD, TASKS, SEATS, BOOKED, NEEDS, TIMELINE, RAISED, SHIFTS, PENDING, KIND, DUE],
     get,
 );
 
@@ -51,15 +51,6 @@ fn get(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             if cell(&booking, 6) == Value::Int(1) {
                 items.push(vec![text("equipment_clash"), cell(&booking, 0), cell(&booking, 4)]);
             }
-        }
-    }
-    for report in tx.run(UNDECIDED, &[org(who), text(to), reaching(who, Word::Read)?])? {
-        let (kind, needs) = match plain(report.get(3)).as_str() {
-            "draft" => ("draft", Needs::Word(Word::Write)),
-            _ => ("submitted", Needs::Right(Right::Approve)),
-        };
-        if may(who, needs) {
-            items.push(vec![text(kind), cell(&report, 0), cell(&report, 2)]);
         }
     }
     for approval in tx.run(PENDING, &[org(who), reaching(who, Word::Read)?])? {

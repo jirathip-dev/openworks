@@ -9,7 +9,7 @@ use crate::jobs::job;
 use crate::projects::{plain, text};
 use crate::reports::report;
 
-/// Prints the report with the body's id as plain text from its template: its day, status, hours, progress, weather, issues, photos and its plan for the next days.
+/// Prints the report with the body's id as plain text from its template: its day, version, hours, progress, weather, issues, photos and its plan for the next days.
 pub const PRINT: Declaration = openworks_core::read!(
     "print",
     needs: Read,
@@ -22,9 +22,7 @@ const TEMPLATE: &str = include_str!("../../templates/daily_report.txt");
 const JOB: usize = 1;
 const DAY: usize = 2;
 const NUMBER: usize = 3;
-const STATUS: usize = 4;
-const VERSION: usize = 5;
-const VOID_REASON: usize = 6;
+const VERSION: usize = 4;
 const JOB_NUMBER: usize = 2;
 
 fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -61,17 +59,11 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let photos = items(&tx.run(PHOTOS_SQL, &params)?, |row| {
         vec![("name", shown(row.get(2))), ("size", shown(row.get(3)))]
     });
-    let voided: Vec<Fields> = match row.get(VOID_REASON) {
-        Some(Value::Text(reason)) => vec![vec![("reason", Field::Text(reason.clone()))]],
-        _ => Vec::new(),
-    };
     let fields = vec![
         ("number", Field::Text(shown(row.get(NUMBER)))),
         ("job", Field::Text(shown(job.get(JOB_NUMBER)))),
         ("day", Field::Text(shown(row.get(DAY)))),
-        ("status", Field::Text(shown(row.get(STATUS)))),
         ("version", Field::Text(shown(row.get(VERSION)))),
-        ("voided", Field::List(voided)),
         ("hours", Field::List(hours)),
         ("summed", Field::Text(hundredths_shown(summed))),
         ("progress", Field::List(progress)),

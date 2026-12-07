@@ -27,7 +27,7 @@ pub const SET_PLAN: Declaration = openworks_core::write!(
 
 const JOB: usize = 1;
 const DAY: usize = 2;
-const PLAN_NOTE_AT: usize = 7;
+const PLAN_NOTE_AT: usize = 5;
 const JOB_STARTS: usize = 7;
 const TASK_NAME: usize = 3;
 const TASK_OFFSET: usize = 5;

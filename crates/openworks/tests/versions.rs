@@ -185,7 +185,7 @@ fn saving_a_report_n_times_keeps_n_versions_each_with_who_when_and_what_it_held_
         ])
     );
     let between = |from: &str, to: &str| ok(post("/daily-reports/diff", "owner", &format!("{id}\n{from}\n{to}")));
-    assert_eq!(between("", "1"), page(&[changed("status", "null", "draft", 1)]));
+    assert_eq!(between("", "1"), "[]");
     assert_eq!(
         between("1", "2"),
         page(&[
@@ -214,17 +214,18 @@ fn saving_a_report_n_times_keeps_n_versions_each_with_who_when_and_what_it_held_
 }
 
 #[test]
-fn a_rollback_restores_what_was_entered_as_a_new_version_leaves_the_status_and_keeps_every_version_between() {
+fn a_rollback_restores_what_was_entered_as_a_new_version_leaves_the_deletion_and_keeps_every_version_between() {
     let host = ReportHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
     let id = four_saves(&host, post);
-    ok(post("/daily-reports/submit", "owner", &id));
+    ok(post("/daily-reports/delete", "owner", &id));
+    ok(post("/daily-reports/restore", "owner", &id));
 
-    assert_eq!(ok(post("/daily-reports/rollback", "owner", &format!("{id}\t5\n2"))), id);
+    assert_eq!(ok(post("/daily-reports/rollback", "owner", &format!("{id}\t6\n2"))), id);
 
     let versions = ok(post("/daily-reports/versions", "owner", &id));
-    assert_eq!(versions.matches(r#""number":"#).count(), 6, "{versions}");
+    assert_eq!(versions.matches(r#""number":"#).count(), 7, "{versions}");
     assert!(
         versions.contains(r#""number":3,"by":"manager""#) && versions.contains(r#""number":4,"by":"owner""#),
         "{versions}"
@@ -232,21 +233,22 @@ fn a_rollback_restores_what_was_entered_as_a_new_version_leaves_the_status_and_k
     assert!(
         versions.ends_with(&format!(
             "{}]",
-            listed(6, "owner", T0 + 120_000, "daily_reports.rollback", "2")
+            listed(7, "owner", T0 + 120_000, "daily_reports.rollback", "2")
         )),
         "{versions}"
     );
     let between = |from: &str, to: &str| ok(post("/daily-reports/diff", "owner", &format!("{id}\n{from}\n{to}")));
-    assert_eq!(between("2", "6"), page(&[changed("status", "draft", "submitted", 1)]));
+    assert_eq!(between("2", "7"), "[]");
     assert_eq!(
         ok(post("/daily-reports/hours", "owner", &id)),
         r#"[{"id":"ada","task_id":"t1","kind":"regular","hours":800,"starts":"07:00","ends":"15:30","break_minutes":30,"ext":{}}]"#
     );
     assert_eq!(ok(post("/daily-reports/issues", "owner", &id)), "[]");
 
-    ok(post("/daily-reports/rollback", "owner", &format!("{id}\t6\n3")));
-    assert_eq!(between("3", "7"), page(&[changed("status", "draft", "submitted", 1)]));
-    assert_eq!(between("2", "6"), page(&[changed("status", "draft", "submitted", 1)]));
+    ok(post("/daily-reports/rollback", "owner", &format!("{id}\t7\n5")));
+    let deleted_at = (T0 + 120_000).to_string();
+    assert_eq!(between("5", "8"), page(&[changed("deleted", &deleted_at, "null", 1)]));
+    assert_eq!(between("4", "8"), "[]");
 }
 
 #[test]
@@ -290,14 +292,13 @@ fn a_stale_edit_or_rollback_is_refused_and_changes_nothing() {
     assert_eq!(host.store().hours, hours);
     assert_eq!(kept_count(&host), 4);
 
-    ok(post("/daily-reports/submit", "owner", &id));
-    ok(post("/daily-reports/approve", "owner", &id));
+    ok(post("/daily-reports/delete", "owner", &id));
     assert_eq!(
-        post("/daily-reports/rollback", "owner", &format!("{id}\t6\n2")).body,
-        format!("invalid: report {id} is approved and cannot be changed")
+        post("/daily-reports/rollback", "owner", &format!("{id}\t5\n2")).status,
+        404
     );
     assert_eq!(host.store().hours, hours);
-    assert_eq!(kept_count(&host), 6);
+    assert_eq!(kept_count(&host), 5);
 }
 
 #[test]
@@ -360,7 +361,6 @@ fn a_hook_sees_a_rollback_as_it_sees_a_save_and_its_refusal_undoes_the_rollback_
     );
     let hours = |hundredths: &str| {
         let mut fields = Fields::default();
-        fields.set(&["status"], "draft");
         fields.set(&["hours", "ada", "t1", "regular"], hundredths);
         fields
     };
@@ -517,7 +517,7 @@ fn every_operation_that_changes_a_kept_record_goes_through_the_keeper() {
     for mount in openworks::mounts() {
         for (declaration, _) in mount.operations() {
             let queries = declaration.queries();
-            let keeps = queries.contains(&versions::KEEP) || queries.contains(&versions::FORGET);
+            let keeps = queries.contains(&versions::KEEP);
             if queries.iter().any(|sql| changes(sql)) && !keeps {
                 unkept.push(mount.path(declaration));
             }
@@ -525,7 +525,7 @@ fn every_operation_that_changes_a_kept_record_goes_through_the_keeper() {
     }
 
     assert_eq!(unkept, Vec::<String>::new());
-    assert!(changes(openworks_db::reports::MOVE) && changes(openworks_db::jobs::SAVE));
+    assert!(changes(openworks_db::reports::BUMP) && changes(openworks_db::jobs::SAVE));
 }
 
 #[test]

@@ -1,8 +1,7 @@
 {
   "daily_report": {
     "about": "the data templates/daily_report.txt prints a daily report from; each name past `fields` is a list, its body printed once per item and not at all when empty, holding the fields named",
-    "fields": ["number", "job", "day", "status", "version", "voided", "hours", "summed", "progress", "weather", "issues", "photos", "tomorrow"],
-    "voided": ["reason"],
+    "fields": ["number", "job", "day", "version", "hours", "summed", "progress", "weather", "issues", "photos", "tomorrow"],
     "hours": ["worker", "task", "kind", "hours"],
     "progress": ["task", "percent"],
     "weather": ["starts", "ends", "condition"],

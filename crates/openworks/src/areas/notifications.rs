@@ -6,7 +6,6 @@ use openworks_db::notifications::{
     ADD, CLASHING, DOUBLE_BOOKED, LIST as LIST_SQL, LIVE, MENTIONED, PEOPLE, READ as READ_SQL,
     READ_ALL as READ_ALL_SQL, RESOLVE, SEATED,
 };
-use openworks_db::reports::UNDECIDED;
 
 use crate::clients::{changed, org};
 use crate::files::lines;
@@ -32,10 +31,7 @@ pub(crate) const SYNC: &[&str] = &[
     MENTIONED,
     PENDING,
     KIND,
-    UNDECIDED,
 ];
-
-const LAST_DAY: &str = "9999-12-31";
 
 const WORKER_CLASH: &str = "a worker on two jobs the same day";
 
@@ -155,19 +151,6 @@ fn waiting(call: &Call, tx: &mut dyn Tx, people: &[(String, Role)], due: &mut Du
             due.insert(
                 (person, format!("approval:{id}")),
                 item(NotificationKind::Waiting, what, &format!("/approvals/{id}")),
-            );
-        }
-    }
-    for report in tx.run(UNDECIDED, &[org(who), text(LAST_DAY), Value::Null])? {
-        let [id, _, day, status] = cells(&report);
-        if status != "submitted" {
-            continue;
-        }
-        for person in holding(people, Right::Approve) {
-            let what = format!("daily report of {day}");
-            due.insert(
-                (person, format!("report:{id}")),
-                item(NotificationKind::Waiting, what, &format!("/reports/{id}")),
             );
         }
     }

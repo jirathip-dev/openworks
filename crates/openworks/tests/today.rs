@@ -24,7 +24,6 @@ struct Store {
     members: Vec<(Value, Value)>,
     seats: Vec<Row>,
     days: Vec<Row>,
-    reports: Vec<Row>,
     approvals: Vec<Row>,
     shifts: Vec<Row>,
     trail: Trail,
@@ -68,12 +67,6 @@ impl Default for Store {
                 row(&["o1", "s4", "j3", "Hand", "-", "-"]),
             ],
             days: vec![row(&["o1", "s1", "2026-01-07"]), row(&["o1", "s3", "2026-01-07"])],
-            reports: vec![
-                row(&["o1", "r1", "j1", "2026-01-05", "draft"]),
-                row(&["o1", "r2", "j2", "2026-01-06", "submitted"]),
-                row(&["o1", "r3", "j1", "2026-01-04", "approved"]),
-                row(&["o1", "r4", "j1", "2026-01-20", "draft"]),
-            ],
             approvals: vec![
                 row(&["o1", "a1", "site_visit", "j1", "ada", "", "-", "-"]),
                 row(&["o1", "a2", "handover", "j2", "ada", "", "-", "-"]),
@@ -106,12 +99,6 @@ impl Tx for Store {
             seats::BOOKED => booked(&self.days, &self.seats, |day, seat| {
                 day[0] == p[0] && self.reaches(&seat[2], &p[3])
             }),
-            reports::UNDECIDED => select(&self.reports, |report| {
-                report[0] == p[0]
-                    && [text("draft"), text("submitted")].contains(&report[4])
-                    && key(&report[3]) <= key(&p[1])
-                    && self.reaches(&report[2], &p[2])
-            }),
             approvals::PENDING => select(&self.approvals, |approval| {
                 approval[0] == p[0] && self.reaches(&approval[3], &p[1])
             }),
@@ -129,7 +116,7 @@ type TestHost = memory::TestHost<Store>;
 const WEEK: &str = "2026-01-05\n2026-01-11";
 
 #[test]
-fn today_lists_the_starting_jobs_open_seats_and_clashes_the_reports_not_done_and_the_approvals_waiting() {
+fn today_lists_the_starting_jobs_open_seats_and_clashes_and_the_approvals_waiting() {
     let host = TestHost::default();
     let openworks = Openworks::new(&host).build().unwrap();
     let today = |credential: &str| ok(send(&openworks, "/today/get", credential, WEEK));
@@ -138,16 +125,14 @@ fn today_lists_the_starting_jobs_open_seats_and_clashes_the_reports_not_done_and
         "open_seat\tj1\t2026-01-05",
         "clash\tj1\t2026-01-05",
         "clash\tj2\t2026-01-07",
-        "draft\tr1\t2026-01-05",
-        "submitted\tr2\t2026-01-06",
         "approval\ta1\tsite_visit",
         "approval\ta2\thandover",
     ]
     .join("\n");
     assert_eq!(today("owner"), all);
     assert_eq!(today("manager"), all);
-    assert_eq!(today("member"), "draft\tr1\t2026-01-05");
-    let given = "open_seat\tj1\t2026-01-05\ndraft\tr1\t2026-01-05\napproval\ta1\tsite_visit";
+    assert_eq!(today("member"), "");
+    let given = "open_seat\tj1\t2026-01-05\napproval\ta1\tsite_visit";
     assert_eq!(today("member:plan,approve"), given);
     assert_eq!(today("viewer"), "");
     assert_eq!(today("other"), "");
@@ -183,14 +168,14 @@ fn today_lists_a_clash_on_a_job_under_way_whose_worker_s_reported_hours_overlap_
 
     let owner = today("owner");
     assert!(
-        owner.contains("clash\tj2\t2026-01-07\nclash\tj0\t2026-01-08\ndraft"),
+        owner.contains("clash\tj2\t2026-01-07\nclash\tj0\t2026-01-08\napproval"),
         "{owner}"
     );
     assert_eq!(owner.matches("clash\tj2").count(), 1, "{owner}");
-    assert_eq!(today("member"), "draft\tr1\t2026-01-05");
+    assert_eq!(today("member"), "");
     assert_eq!(
         today("member:plan,approve"),
-        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\ndraft\tr1\t2026-01-05\napproval\ta1\tsite_visit"
+        "open_seat\tj1\t2026-01-05\nclash\tj0\t2026-01-08\napproval\ta1\tsite_visit"
     );
     assert_eq!(today("viewer"), "");
 }

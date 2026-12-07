@@ -8,7 +8,7 @@
 visitor its owner, then answers `{"token", "org"}`. Every sandbox gets the same fictional company, "Sample Builders
 Co., Ltd.": five stages, two crews of three workers, three clients with a site each, five projects, four jobs (two
 open, one finished, one proposed) with their tasks, and a daily report every Monday and Thursday of the open jobs with
-hours and progress, submitted, and approved once a week old. Its three months of work end on the day the sandbox is
+hours and progress. Its three months of work end on the day the sandbox is
 made. It is in English and holds no amount of money (openworks holds none; the company works in THB). Every query is
 scoped to the caller's org, so a sandbox is the visitor's alone. `{"email", "org"}` signs a member back in to a
 sandbox.

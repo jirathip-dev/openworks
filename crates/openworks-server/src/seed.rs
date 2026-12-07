@@ -125,8 +125,6 @@ const JOBS: [Job; 4] = [
 
 const HOURS_A_DAY: i64 = 800;
 
-const APPROVED_AFTER: i64 = 7;
-
 /// Writes the demo's sample company through `ask` (an operation's path and body to its answer), its three months of work ending on the day of `now`.
 pub fn company(now: i64, ask: &dyn Fn(&str, &str) -> Result<String, Fail>) -> Result<(), Fail> {
     let today = now.div_euclid(DAY_MS);
@@ -198,7 +196,7 @@ fn report(
 ) -> Result<(), Fail> {
     let into = day - (today + job.from);
     let report = ask("/daily-reports/save", &format!("{job_id}\n{}", date(day)))?;
-    let mut progress = report.clone();
+    let mut progress = format!("{report}\t1");
     let mut current = None;
     for (task, (_, _, offset, days, _)) in tasks.iter().zip(job.tasks) {
         if into >= *offset {
@@ -209,15 +207,11 @@ fn report(
     }
     ask("/daily-reports/set-progress", &progress)?;
     if let Some(task) = current {
-        let mut hours = report.clone();
+        let mut hours = format!("{report}\t2");
         for worker in crew {
             write!(hours, "\n{worker}\t{task}\tregular\t{HOURS_A_DAY}").ok();
         }
         ask("/daily-reports/set-hours", &hours)?;
-    }
-    ask("/daily-reports/submit", &report)?;
-    if today - day > APPROVED_AFTER {
-        ask("/daily-reports/approve", &report)?;
     }
     Ok(())
 }

@@ -12,7 +12,6 @@ create table if not exists works.daily_reports (
     job_id text not null,
     day text not null,
     number text not null,
-    status text not null check (status in ('draft', 'submitted', 'approved', 'voided')),
     version bigint not null check (version > 0),
     primary key (org_id, report_id),
     unique (org_id, job_id, day),

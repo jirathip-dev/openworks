@@ -60,7 +60,7 @@ impl Store {
         let counted = self
             .reports
             .iter()
-            .filter(|r| r[0] == p[0] && r[2] == p[1] && r[5] != text("voided"));
+            .filter(|r| r[0] == p[0] && r[2] == p[1] && r[7] == Value::Null);
         for report in counted {
             for hour in self.hours.iter().filter(|h| h[..2] == report[..2]) {
                 let key = (plain(&report[3]), plain(&hour[4]));
@@ -76,15 +76,17 @@ impl Store {
     fn report_rows(&mut self, sql: &'static str, p: &[Value]) -> Vec<Row> {
         match sql {
             reports::LIST => {
-                let mut rows = select(&self.reports, |r| r[0] == p[0] && r[2] == p[1]);
+                let mut rows = select(&self.reports, |r| r[0] == p[0] && r[2] == p[1] && r[7] == Value::Null);
                 rows.sort_by_key(|r| plain(&r[2]));
-                rows
+                rows.into_iter().map(|r| r[..6].to_vec()).collect()
             }
             reports::GET => select(&self.reports, |r| r[..2] == p[..2]),
-            reports::FIND => select(&self.reports, |r| r[0] == p[0] && r[2] == p[1] && r[3] == p[2]),
+            reports::FIND => select(&self.reports, |r| r[0] == p[0] && r[2] == p[1] && r[3] == p[2])
+                .into_iter()
+                .map(|r| vec![r[0].clone(), r[6].clone()])
+                .collect(),
             reports::ADD => {
-                self.reports
-                    .push([p, &[text("draft"), Value::Int(1), Value::Null, text("")]].concat());
+                self.reports.push([p, &[Value::Int(1), text(""), Value::Null]].concat());
                 Vec::new()
             }
             reports::BUMP => self
@@ -92,26 +94,23 @@ impl Store {
                 .iter_mut()
                 .find(|r| r[..2] == p[..2])
                 .map(|r| {
-                    r[6] = Value::Int(int(&r[6]) + 1);
-                    vec![r[6].clone()]
+                    r[5] = Value::Int(int(&r[5]) + 1);
+                    vec![r[5].clone()]
                 })
                 .into_iter()
                 .collect(),
             reports::SNAPSHOT => self.snapshot(p),
             reports::PLAN | reports::CLEAR_PLAN | reports::ADD_PLAN | reports::PLAN_NOTE => self.plan_rows(sql, p),
-            reports::MOVE => change(
+            reports::DELETE => change(
                 &mut self.reports,
-                |r| r[..2] == p[..2] && r[5] == p[3],
-                |r| {
-                    r[5] = p[2].clone();
-                    r[7] = p[4].clone();
-                },
+                |r| r[..2] == p[..2] && r[7] == Value::Null,
+                |r| r[7] = p[2].clone(),
             ),
-            reports::DISCARD => {
-                let found = select(&self.reports, |r| r[..2] == p[..2] && r[5] == text("draft"));
-                self.reports.retain(|r| r[..2] != p[..2] || r[5] != text("draft"));
-                found.into_iter().map(|r| vec![r[0].clone()]).collect()
-            }
+            reports::RESTORE => change(
+                &mut self.reports,
+                |r| r[..2] == p[..2] && r[7] != Value::Null,
+                |r| r[7] = Value::Null,
+            ),
             reports::PRINTED_HOURS => self.printed_hours(p),
             reports::PRINTED_PROGRESS => self.printed_progress(p),
             reports::HOURS => {
@@ -146,9 +145,8 @@ impl Store {
         let number = |value: &Value| text(&int(value).to_string());
         let mut rows = Vec::new();
         for r in self.reports.iter().filter(|r| r[..2] == p[..2]) {
-            rows.push(field(&[text("status")], &r[5]));
             if r[7] != Value::Null {
-                rows.push(field(&[text("void_reason")], &r[7]));
+                rows.push(field(&[text("deleted")], &number(&r[7])));
             }
         }
         for h in self.hours.iter().filter(|h| h[..2] == p[..2]) {
@@ -182,8 +180,8 @@ impl Store {
         for t in self.plan.iter().filter(|t| t[..2] == p[..2]) {
             rows.push(field(&[text("plan"), t[2].clone()], &t[3]));
         }
-        for r in self.reports.iter().filter(|r| r[..2] == p[..2] && r[8] != text("")) {
-            rows.push(field(&[text("plan_note")], &r[8]));
+        for r in self.reports.iter().filter(|r| r[..2] == p[..2] && r[6] != text("")) {
+            rows.push(field(&[text("plan_note")], &r[6]));
         }
         rows
     }
@@ -199,7 +197,7 @@ impl Store {
                 self.plan.push(p.to_vec());
                 Vec::new()
             }
-            _ => change(&mut self.reports, |r| r[..2] == p[..2], |r| r[8] = p[2].clone()),
+            _ => change(&mut self.reports, |r| r[..2] == p[..2], |r| r[6] = p[2].clone()),
         }
     }
 

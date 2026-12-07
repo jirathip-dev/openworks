@@ -1,6 +1,6 @@
 Daily report R-2023-1
 Job J-1, 2026-01-05
-submitted, version 8
+Version 7
 
 Hours
 Ada, Dig, Regular: 8.00

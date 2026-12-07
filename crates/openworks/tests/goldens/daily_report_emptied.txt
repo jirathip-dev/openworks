@@ -1,7 +1,6 @@
 Daily report R-2023-1
 Job J-1, 2026-01-05
-voided, version 12
-Voided: Rained off before the start
+Version 10
 
 Hours
 In all: 0.00

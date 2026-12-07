@@ -17,7 +17,7 @@ pub(crate) const KEPT: Kept = Kept {
     record: "daily_reports",
     bump: BUMP,
     snapshot: SNAPSHOT,
-    steps: &["status", "void_reason"],
+    steps: &["deleted"],
     restore,
 };
 

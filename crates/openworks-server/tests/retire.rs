@@ -22,7 +22,7 @@ const SEED: [&str; 5] = [
     "insert into works.stages (org_id, stage_key, name, kind) values ($1, 'open', 'Open', 'open')",
     "insert into works.projects (org_id, project_id, name, stage_key) values ($1, 'reported', 'Reported', 'open'), ($1, 'quiet', 'Quiet', 'open')",
     "insert into works.jobs (org_id, job_id, project_id, number, status, planned_start, planned_end) values ($1, 'j1', 'reported', 'J-1', 'open', '2026-01-05', '2026-01-09'), ($1, 'j2', 'quiet', 'J-2', 'open', '2026-01-05', '2026-01-09'), ($1, 'j3', 'quiet', 'J-3', 'open', '2026-01-05', '2026-01-09')",
-    "insert into works.daily_reports (org_id, report_id, job_id, day, number, status, version) values ($1, 'r1', 'j1', '2026-01-05', 'R-1', 'draft', 1)",
+    "insert into works.daily_reports (org_id, report_id, job_id, day, number, version) values ($1, 'r1', 'j1', '2026-01-05', 'R-1', 1)",
     "insert into works.equipment_bookings (org_id, booking_id, equipment_id, job_id, starts_on, ends_on) select org_id, 'b1', equipment_id, 'j1', '2026-01-05', '2026-01-06' from works.equipment where org_id = $1",
 ];
 

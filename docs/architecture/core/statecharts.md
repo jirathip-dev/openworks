@@ -35,17 +35,14 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> draft
-    draft --> submitted: submit
-    submitted --> submitted: edit (version goes up)
-    submitted --> approved: approve
-    approved --> submitted: reopen (a Manager)
-    draft --> [*]: discard (by hand)
-    submitted --> voided: void (by hand, with a reason)
-    voided --> submitted: restore
+    [*] --> saved: save
+    saved --> saved: edit (each save a kept version)
+    saved --> deleted: delete (a kept version)
+    deleted --> saved: restore (a kept version)
 ```
 
-An approved report does not change; a guard in the database holds that.
+A report has one Save and stays editable at any age; a mistake is fixed by editing or by a rollback to a kept version.
+A deleted report is left out of lists, sums and Today; it keeps its details and versions until it is restored.
 
 ## Approval, job order, booking
 

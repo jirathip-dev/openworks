@@ -1,12 +1,10 @@
 use std::collections::BTreeSet;
 
-use openworks_core::{
-    Call, Declaration, Fail, Mount, Reach, Record, ReportStatus, ReportStep, Row, Tx, Value, Who, Word, clock_minutes,
-};
+use openworks_core::{Call, Declaration, Fail, Mount, Reach, Record, Row, Tx, Value, Who, Word, clock_minutes};
 use openworks_db::reports::{
     ADD, ADD_HOURS, ADD_ISSUE, ADD_PHOTO, ADD_PROGRESS, ADD_WEATHER, BUMP, BY_DAY, CLEAR_HOURS, CLEAR_ISSUES,
-    CLEAR_PHOTOS, CLEAR_PLAN, CLEAR_PROGRESS, CLEAR_WEATHER, DISCARD as DISCARD_SQL, FIND, GET, HOURS as HOURS_SQL,
-    ISSUES as ISSUES_SQL, KIND, LIST as LIST_SQL, MOVE, PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, SNAPSHOT,
+    CLEAR_PROGRESS, CLEAR_WEATHER, DELETE as DELETE_SQL, FIND, GET, HOURS as HOURS_SQL, ISSUES as ISSUES_SQL, KIND,
+    LIST as LIST_SQL, PHOTOS as PHOTOS_SQL, PROGRESS as PROGRESS_SQL, RESTORE as RESTORE_SQL, SNAPSHOT,
     WEATHER as WEATHER_SQL,
 };
 use openworks_db::{attachments, jobs, orgs, series, tasks, versions, workers};
@@ -29,7 +27,7 @@ const NUMBERS: Series = Series {
 pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "daily_reports", queries: [jobs::GET, LIST_SQL], list);
 
-/// Starts the report of an open job on a day from `job_id` and `day` lines, numbering it, or finds the one there is; answers its id.
+/// Starts the report of an open job on a day from `job_id` and `day` lines, numbering it, or finds the one there is unless it is deleted; answers its id.
 pub const SAVE: Declaration = openworks_core::create!(
     "save",
     needs: Write,
@@ -71,7 +69,7 @@ pub const SET_PROGRESS: Declaration = openworks_core::write!(
     set_progress,
 );
 
-/// Sums the hours of the job with the body's id by day and kind, voided reports left out, as records of kind `report_hours`.
+/// Sums the hours of the job with the body's id by day and kind, deleted reports left out, as records of kind `report_hours`.
 pub const HOURS_BY_DAY: Declaration = openworks_core::list!(
     "hours-by-day",
     needs: Read,
@@ -134,71 +132,26 @@ pub const PHOTO_ADD: Declaration = openworks_core::create!(
 )
 .by_hand();
 
-/// Submits the draft report with the body's id; answers its id.
-pub const SUBMIT: Declaration = openworks_core::write!(
-    "submit",
+/// Deletes the report with the body's id, keeping its details and versions; lists, sums and Today leave it out; answers its id.
+pub const DELETE: Declaration = openworks_core::write!(
+    "delete",
     needs: Write,
-    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
-    submit,
+    queries: [GET, jobs::GET, DELETE_SQL, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    delete,
 );
 
-/// Approves the submitted report with the body's id, so it no longer changes; answers its id.
-pub const APPROVE: Declaration = openworks_core::write!(
-    "approve",
-    right: openworks_core::Right::Approve,
-    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
-    approve,
-);
-
-/// Reopens the approved report with the body's id, back to submitted; answers its id.
-pub const REOPEN: Declaration = openworks_core::write!(
-    "reopen",
-    right: openworks_core::Right::Approve,
-    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
-    reopen,
-);
-
-/// Voids the submitted report with its `id` line, for the reason on the next, leaving its hours out of the job's sums; answers its id.
-pub const VOID: Declaration = openworks_core::write!(
-    "void",
-    right: openworks_core::Right::Approve,
-    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
-    void,
-)
-.by_hand();
-
-/// Restores the voided report with the body's id, back to submitted; answers its id.
+/// Restores the deleted report with the body's id with its details and versions; answers its id.
 pub const RESTORE: Declaration = openworks_core::write!(
     "restore",
-    right: openworks_core::Right::Approve,
-    queries: [GET, jobs::GET, MOVE, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
+    needs: Write,
+    queries: [GET, jobs::GET, RESTORE_SQL, BUMP, SNAPSHOT, versions::LATEST, versions::KEEP],
     restore,
 );
 
-/// Deletes the draft report with the body's id with its hours, progress, weather, issues, photos and plan; the photos' files stay; answers its id.
-pub const DISCARD: Declaration = openworks_core::write!(
-    "discard",
-    needs: Write,
-    queries: [
-        GET, jobs::GET, CLEAR_HOURS, CLEAR_PROGRESS, CLEAR_WEATHER, CLEAR_ISSUES, CLEAR_PHOTOS, CLEAR_PLAN, DISCARD_SQL,
-        versions::FORGET,
-    ],
-    discard,
-)
-.by_hand();
-
-const FIELDS: [&str; 7] = [
-    "job_id",
-    "day",
-    "number",
-    "status",
-    "version",
-    "void_reason",
-    "plan_note",
-];
+const FIELDS: [&str; 5] = ["job_id", "day", "number", "version", "plan_note"];
 
 const JOB: usize = 1;
-const STATUS: usize = 4;
+const DELETED: usize = 6;
 const JOB_STATUS: usize = 3;
 
 fn list(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> {
@@ -213,7 +166,11 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         return Err(Fail::Invalid(format!("job {job_id} is not open")));
     }
     let day = date(day)?.to_string();
-    if let Ok(id) = changed(tx.run(FIND, &[org(who), text(job_id), text(&day)])?) {
+    if let Some(found) = tx.run(FIND, &[org(who), text(job_id), text(&day)])?.first() {
+        let id = plain(found.first());
+        if found.get(1).is_some_and(|deleted| *deleted != Value::Null) {
+            return Err(Fail::Invalid(format!("report {id} of {day} is deleted; restore it")));
+        }
         return Ok(id);
     }
     let number = NUMBERS.next(call, tx)?;
@@ -400,37 +357,26 @@ fn hours_by_day(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, F
     of_job(who, tx, body, BY_DAY, &["day", "kind", "hours"])
 }
 
-fn submit(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, ReportStep::Submit, Value::Null)
-}
-
-fn approve(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, ReportStep::Approve, Value::Null)
-}
-
-fn reopen(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, ReportStep::Reopen, Value::Null)
-}
-
-fn void(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let [id, reason] = lines(call.body)?;
-    if reason.is_empty() {
-        return Err(Fail::Invalid("a report is voided with a reason".to_owned()));
-    }
-    moved(call, tx, id, ReportStep::Void, text(reason))
+fn delete(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let id = call.body.trim();
+    report(call.who, tx, id, Word::Write)?;
+    let params = [org(call.who), text(id), Value::Int(call.at)];
+    KEPT.keep(call, tx, id, Basis::Step, &mut |tx| {
+        changed(tx.run(DELETE_SQL, &params)?).map(drop)
+    })?;
+    Ok(id.to_owned())
 }
 
 fn restore(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    moved(call, tx, call.body, ReportStep::Restore, Value::Null)
-}
-
-fn moved(call: &Call, tx: &mut dyn Tx, id: &str, step: ReportStep, reason: Value) -> Result<String, Fail> {
-    let id = id.trim();
-    let from = status(&report(call.who, tx, id, step.needs())?)?;
-    let to = after(id, from, step)?;
-    let params = [org(call.who), text(id), text(to.name()), text(from.name()), reason];
+    let id = call.body.trim();
+    let row = first(tx.run(GET, &[org(call.who), text(id)])?)?;
+    job(call.who, tx, &plain(row.get(JOB)), Word::Write)?;
+    if row.get(DELETED).is_none_or(|deleted| *deleted == Value::Null) {
+        return Err(Fail::Invalid(format!("report {id} is not deleted")));
+    }
+    let params = [org(call.who), text(id)];
     KEPT.keep(call, tx, id, Basis::Step, &mut |tx| {
-        changed(tx.run(MOVE, &params)?).map(drop)
+        changed(tx.run(RESTORE_SQL, &params)?).map(drop)
     })?;
     Ok(id.to_owned())
 }
@@ -446,40 +392,6 @@ pub(crate) fn edited(
     Ok(id.to_owned())
 }
 
-fn discard(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
-    let who = call.who;
-    let id = call.body.trim();
-    let from = status(&report(who, tx, id, Word::Write)?)?;
-    if !from.discards() {
-        return Err(Fail::Invalid(format!(
-            "report {id} is {} and cannot be discarded",
-            from.name()
-        )));
-    }
-    for clear in [
-        CLEAR_HOURS,
-        CLEAR_PROGRESS,
-        CLEAR_WEATHER,
-        CLEAR_ISSUES,
-        CLEAR_PHOTOS,
-        CLEAR_PLAN,
-    ] {
-        tx.run(clear, &[org(who), text(id)])?;
-    }
-    tx.run(versions::FORGET, &[org(who), text(KEPT.record), text(id)])?;
-    changed(tx.run(DISCARD_SQL, &[org(who), text(id)])?)
-}
-
-fn status(row: &Row) -> Result<ReportStatus, Fail> {
-    let name = plain(row.get(STATUS));
-    ReportStatus::named(&name).ok_or_else(|| Fail::Store(format!("a report row holds no status but {name}")))
-}
-
-fn after(id: &str, from: ReportStatus, step: ReportStep) -> Result<ReportStatus, Fail> {
-    from.after(step)
-        .ok_or_else(|| Fail::Invalid(format!("report {id} is {} and cannot be {}", from.name(), step.name())))
-}
-
 pub(crate) fn report(
     who: &Who,
     tx: &mut dyn Tx,
@@ -487,14 +399,15 @@ pub(crate) fn report(
     needs: impl Into<openworks_core::Needs>,
 ) -> Result<Row, Fail> {
     let row = first(tx.run(GET, &[org(who), text(id)])?)?;
+    if row.get(DELETED).is_some_and(|deleted| *deleted != Value::Null) {
+        return Err(Fail::NotFound);
+    }
     job(who, tx, &plain(row.get(JOB)), needs)?;
     Ok(row)
 }
 
 pub(crate) fn editable(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<String, Fail> {
-    let row = report(who, tx, id, Word::Write)?;
-    after(id, status(&row)?, ReportStep::Edit)?;
-    Ok(plain(row.get(JOB)))
+    report(who, tx, id, Word::Write).map(|row| plain(row.get(JOB)))
 }
 
 pub(crate) fn on_job(who: &Who, tx: &mut dyn Tx, task: &str, job_id: &str) -> Result<(), Fail> {
@@ -535,10 +448,6 @@ pub(crate) fn mount() -> Mount {
         .operation(&SET_ISSUES, Reach::Org)
         .operation(&PHOTOS, Reach::Org)
         .operation(&PHOTO_ADD, Reach::Org)
-        .operation(&SUBMIT, Reach::Org)
-        .operation(&APPROVE, Reach::Org)
-        .operation(&REOPEN, Reach::Org)
-        .operation(&VOID, Reach::Org)
+        .operation(&DELETE, Reach::Org)
         .operation(&RESTORE, Reach::Org)
-        .operation(&DISCARD, Reach::Org)
 }

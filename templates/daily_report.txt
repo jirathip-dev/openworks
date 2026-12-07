@@ -1,8 +1,7 @@
 Daily report {{number}}
 Job {{job}}, {{day}}
-{{status}}, version {{version}}
-{{#voided}}Voided: {{reason}}
-{{/voided}}
+Version {{version}}
+
 Hours
 {{#hours}}{{worker}}, {{task}}, {{kind}}: {{hours}}
 {{/hours}}In all: {{summed}}
