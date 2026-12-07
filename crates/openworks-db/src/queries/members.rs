@@ -22,3 +22,6 @@ pub const RETIRE: &str =
 
 /// Restores a retired member by email with the role they held; answers the email.
 pub const RESTORE: &str = "update works.members set retired_at = null where org_id = $1 and email = $2 returning email";
+
+/// Reads a person's name: their worker's name, else their member email, else nothing.
+pub const NAME: &str = "select coalesce((select w.name from works.workers w where w.org_id = $1 and w.person_id = $2), (select m.email from works.members m where m.org_id = $1 and m.person_id = $2))";

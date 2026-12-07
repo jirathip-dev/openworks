@@ -255,7 +255,7 @@ fn proof(
     }))
 }
 
-fn moment(ms: i64) -> String {
+pub(crate) fn moment(ms: i64) -> String {
     let seconds = ms.div_euclid(1000);
     let (days, clock) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     let shifted = days + 719_468;

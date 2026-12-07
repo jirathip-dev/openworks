@@ -9,9 +9,9 @@
 mod memory;
 
 use memory::{T0, ok, send};
-use openworks::Openworks;
+use openworks::{Openworks, Response};
 use openworks_core::{Fail, Role, Row, Tx, Value};
-use openworks_db::{AUDIT, EVENT, approvals, job_orders, jobs, members, projects, rights};
+use openworks_db::{AUDIT, EVENT, approvals, clients, job_orders, jobs, members, orgs, projects, rights, sites};
 
 #[derive(Clone, Default)]
 struct Store {
@@ -20,6 +20,7 @@ struct Store {
     asked: Vec<Row>,
     events: Vec<Value>,
     audits: usize,
+    letterhead: Option<Row>,
 }
 
 fn text(value: &str) -> Value {
@@ -132,6 +133,18 @@ impl Store {
             }
             job_orders::ADD_LINE => {
                 self.lines.push(p.to_vec());
+                Vec::new()
+            }
+            clients::GET => vec![vec![p[1].clone(), text("Acme Builders")]],
+            sites::GET => vec![vec![p[1].clone(), text("c1"), text("North Yard")]],
+            members::NAME if p[1] == text("member:plan") => vec![vec![text("Pat Planner")]],
+            members::NAME => vec![vec![Value::Null]],
+            orgs::LETTERHEAD => {
+                let set = self.letterhead.clone().unwrap_or(vec![Value::Null; 3]);
+                vec![[vec![text("First org")], set].concat()]
+            }
+            orgs::SET_LETTERHEAD => {
+                self.letterhead = Some(p[1..].to_vec());
                 Vec::new()
             }
             approvals::REQUEST => {
@@ -293,4 +306,71 @@ fn issue_is_the_plan_sign_off_with_no_approval_and_received_marks_only_that_revi
         ok(send(&openworks, "/approvals/save-kind", "owner", "job_order")),
         "job_order"
     );
+}
+
+fn pdf(response: Response) -> Vec<u8> {
+    let body = ok(response);
+    let encoded = body.strip_prefix("data:application/pdf;base64,").unwrap();
+    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let sextets: Vec<u32> = encoded
+        .bytes()
+        .filter(|&byte| byte != b'=')
+        .map(|byte| u32::try_from(digits.iter().position(|&digit| digit == byte).unwrap()).unwrap())
+        .collect();
+    let mut bytes = Vec::new();
+    for chunk in sextets.chunks(4) {
+        let joined = chunk.iter().fold(0, |joined, sextet| joined << 6 | sextet) << (6 * (4 - chunk.len()));
+        bytes.extend(&joined.to_be_bytes()[1..chunk.len()]);
+    }
+    bytes
+}
+
+fn holds(pdf: &[u8], text: &str) -> bool {
+    pdf.windows(text.len()).any(|window| window == text.as_bytes())
+}
+
+#[test]
+fn an_issued_revision_prints_as_a_stable_pdf_under_the_current_letterhead() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, path, who, body);
+    let first = ok(post(
+        "/job-orders/save",
+        "owner",
+        "j1\nSet out the yard\nFence the gate",
+    ));
+
+    assert_eq!(
+        answer(&openworks, "/job-orders/pdf", "viewer", &first),
+        (400, format!("invalid: {first} is a draft, not an issued revision"))
+    );
+    host.set_clock(5 * 60_000);
+    ok(post("/job-orders/issue", "member:plan", &first));
+    let issued = pdf(post("/job-orders/pdf", "viewer", &first));
+
+    assert!(issued.starts_with(b"%PDF-"));
+    assert_eq!(issued, include_bytes!("goldens/job_order_issued.pdf"));
+    assert_eq!(issued, pdf(post("/job-orders/pdf", "member", &first)));
+    assert!(holds(&issued, "Job order J-2026-1 revision 1"));
+    assert!(holds(&issued, "First org"));
+    assert_eq!(post("/job-orders/pdf", "other", &first).status, 403);
+
+    host.set_clock(9 * 60_000);
+    ok(post("/job-orders/receive", "member", &first));
+    let received = pdf(post("/job-orders/pdf", "viewer", &first));
+
+    assert_eq!(received, include_bytes!("goldens/job_order_received.pdf"));
+    assert_ne!(received, issued);
+
+    let second = ok(post("/job-orders/save", "owner", "j1\nClear the gate"));
+    ok(post("/job-orders/issue", "owner", &second));
+    let letterhead = "\nSiam Works Co., Ltd.\n99 Rama IV Road";
+    assert_eq!(post("/orgs/letterhead", "manager", letterhead).status, 403);
+    ok(post("/orgs/letterhead", "owner", letterhead));
+    let headed = pdf(post("/job-orders/pdf", "viewer", &first));
+
+    assert!(holds(&headed, "Siam Works Co., Ltd."));
+    assert!(!holds(&headed, "First org"));
+    assert_ne!(headed, received);
+    assert_eq!(headed, pdf(post("/job-orders/pdf", "viewer", &first)));
 }

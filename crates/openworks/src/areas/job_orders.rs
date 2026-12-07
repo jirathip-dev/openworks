@@ -5,11 +5,13 @@ use openworks_db::job_orders::{
     ADD, ADD_LINE, CLEAR, DRAFT, GET as GET_SQL, ISSUE as ISSUE_SQL, LINES, LIST as LIST_SQL, RECEIVE as RECEIVE_SQL,
     SUPERSEDE,
 };
-use openworks_db::{jobs, projects};
+use openworks_db::{clients, jobs, members, orgs, projects, sites};
 
 use crate::clients::{changed, org};
+use crate::deliveries::moment;
 use crate::jobs::job;
 use crate::projects::{first, plain, project, record, text};
+use crate::report_print::shown;
 
 /// Lists the revisions of the job with the body's id, oldest first, as records of kind `job_orders`.
 pub const LIST: Declaration = openworks_core::list!(
@@ -32,6 +34,14 @@ pub const GET: Declaration = openworks_core::list!(
 /// Prints the revision with the body's id as plain text: its job, revision, status, receipt and numbered lines.
 pub const PRINT: Declaration = openworks_core::read!("print", needs: Read, queries: [GET_SQL, jobs::GET, LINES], print);
 
+/// Prints the issued revision with the body's id as a PDF under the org's current letterhead: its job's number, client, site and dates, numbered lines, issuer and receiver; answers it as a `data:application/pdf;base64,` URL.
+pub const PDF: Declaration = openworks_core::read!(
+    "pdf",
+    needs: Read,
+    queries: [GET_SQL, jobs::GET, projects::GET, clients::GET, sites::GET, LINES, members::NAME, orgs::LETTERHEAD],
+    pdf,
+);
+
 /// Saves a job's draft revision from a body of the job's id, then one line each; with no draft it starts the next revision.
 pub const SAVE: Declaration = openworks_core::write!(
     "save",
@@ -52,6 +62,8 @@ pub const ISSUE: Declaration = openworks_core::write!(
 pub const RECEIVE: Declaration =
     openworks_core::write!("receive", needs: Write, queries: [GET_SQL, jobs::GET, RECEIVE_SQL], receive);
 
+const TEMPLATE: &str = include_str!("../../templates/job_order.typ");
+
 const FIELDS: [&str; 8] = [
     "job_id",
     "revision",
@@ -67,10 +79,15 @@ const JOB: usize = 1;
 const REVISION: usize = 2;
 const STATUS: usize = 3;
 const ISSUED_BY: usize = 4;
+const ISSUED_AT: usize = 5;
 const RECEIVED_BY: usize = 6;
+const RECEIVED_AT: usize = 7;
 const PROJECT: usize = 1;
 const NUMBER: usize = 2;
 const PLANNED_START: usize = 7;
+const PLANNED_END: usize = 8;
+const NAMED: usize = 1;
+const SITE_NAME: usize = 2;
 const CLIENT: usize = 2;
 const SITE: usize = 3;
 
@@ -109,6 +126,73 @@ fn print(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         writeln!(print, "{at}. {line}").map_err(|_| Fail::Store("the print did not write".to_owned()))?;
     }
     Ok(print)
+}
+
+fn pdf(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let id = call.body.trim();
+    let (row, job) = order(who, tx, id, Word::Read)?;
+    if plain(row.get(STATUS)) == "draft" {
+        return Err(Fail::Invalid(format!("{id} is a draft, not an issued revision")));
+    }
+    let place = project(who, tx, &plain(job.get(PROJECT)), Word::Read)?;
+    let client = named(tx, clients::GET, who, place.get(CLIENT), NAMED)?;
+    let site = named(tx, sites::GET, who, place.get(SITE), SITE_NAME)?;
+    let data = serde_json::json!({
+        "number": shown(job.get(NUMBER)),
+        "revision": shown(row.get(REVISION)),
+        "client": client,
+        "site": site,
+        "starts": shown(job.get(PLANNED_START)),
+        "ends": shown(job.get(PLANNED_END)),
+        "lines": lines(who, tx, &row)?,
+        "issued_by": person(who, tx, row.get(ISSUED_BY))?,
+        "issued_at": time(row.get(ISSUED_AT)),
+        "received_by": person(who, tx, row.get(RECEIVED_BY))?,
+        "received_at": time(row.get(RECEIVED_AT)),
+    });
+    let printed = crate::orgs::pdf(call, tx, TEMPLATE, &data)?;
+    Ok(format!("data:application/pdf;base64,{}", base64(&printed)))
+}
+
+fn named(tx: &mut dyn Tx, sql: &'static str, who: &Who, id: Option<&Value>, at: usize) -> Result<String, Fail> {
+    match id {
+        Some(Value::Text(id)) => Ok(shown(first(tx.run(sql, &[org(who), text(id)])?)?.get(at))),
+        _ => Ok(String::new()),
+    }
+}
+
+fn person(who: &Who, tx: &mut dyn Tx, id: Option<&Value>) -> Result<String, Fail> {
+    let Some(Value::Text(id)) = id else {
+        return Ok(String::new());
+    };
+    let found = tx.run(members::NAME, &[org(who), text(id)])?;
+    Ok(match found.into_iter().flatten().next() {
+        Some(Value::Text(name)) => name,
+        _ => id.clone(),
+    })
+}
+
+fn time(at: Option<&Value>) -> String {
+    match at {
+        Some(Value::Int(at)) => moment(*at),
+        _ => String::new(),
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let [a, b, c] = std::array::from_fn(|at| chunk.get(at).copied().unwrap_or(0));
+        let joined = u32::from_be_bytes([0, a, b, c]);
+        for at in 0..4 {
+            let sextet = usize::try_from(joined >> (18 - 6 * at) & 63).unwrap_or(0);
+            let digit = ALPHABET.get(sextet).filter(|_| at <= chunk.len());
+            encoded.push(digit.map_or('=', |&byte| char::from(byte)));
+        }
+    }
+    encoded
 }
 
 fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
@@ -196,6 +280,7 @@ pub(crate) fn mount() -> Mount {
         .operation(&LIST, Reach::Org)
         .operation(&GET, Reach::Org)
         .operation(&PRINT, Reach::Org)
+        .operation(&PDF, Reach::Org)
         .operation(&SAVE, Reach::Org)
         .operation(&ISSUE, Reach::Org)
         .operation(&RECEIVE, Reach::Org)
