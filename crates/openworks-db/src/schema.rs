@@ -57,7 +57,7 @@ macro_rules! tables {
 }
 
 tables! {
-    "orgs": ["name", "created_at"],
+    "orgs": ["name", "created_at", "utc_offset_minutes"],
     "audit": ["audit_id", "person_id", "operation", "at"],
     "events": ["event_id", "kind", "body", "at", "seq"],
     "idempotency": ["operation", "idempotency_key", "answer", "at"],

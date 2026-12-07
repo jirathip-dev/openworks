@@ -6,6 +6,7 @@ use openworks_core::{
 };
 
 pub use openworks_core::{Files, Offer, Via};
+pub(crate) use series::UtcOffset;
 pub use series::{Period, Series};
 
 mod due;

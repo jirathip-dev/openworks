@@ -13,7 +13,7 @@ use std::thread;
 
 use openworks::{Caller, Files, Host, Openworks, Period, Request, Response, Series, Via};
 use openworks_core::{Change, Declaration, Fail, Hook, Id, Mount, Reach, Role, Row, Tx, Value};
-use openworks_db::{attachments, members, series};
+use openworks_db::{attachments, members, orgs, series};
 
 const T0: i64 = 1_700_000_000_000;
 const JAN_2024: i64 = 1_704_067_200_000;
@@ -169,7 +169,7 @@ const JOBS: Series = Series {
     period: Period::Year,
 };
 
-const OPEN_JOB: Declaration = openworks_core::write!("open", needs: Write, queries: [JOB, series::NEXT], |call, tx| {
+const OPEN_JOB: Declaration = openworks_core::write!("open", needs: Write, queries: [JOB, series::NEXT, orgs::UTC_OFFSET], |call, tx| {
     let number = JOBS.next(call, tx)?;
     if call.body == "fail" {
         return Err(Fail::Invalid("refused after numbering".to_owned()));

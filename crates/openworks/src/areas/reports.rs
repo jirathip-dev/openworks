@@ -9,7 +9,7 @@ use openworks_db::reports::{
     KIND, LIST as LIST_SQL, MOVE, PHOTOS as PHOTOS_SQL, PRINTED_HOURS, PRINTED_PROGRESS, PROGRESS as PROGRESS_SQL,
     WEATHER as WEATHER_SQL,
 };
-use openworks_db::{attachments, jobs, series, tasks, workers};
+use openworks_db::{attachments, jobs, orgs, series, tasks, workers};
 
 use crate::clients::{changed, lines, org};
 use crate::jobs::{date, job, of_job};
@@ -28,8 +28,7 @@ pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "daily_reports", queries: [jobs::GET, LIST_SQL], list);
 
 /// Starts the report of an open job on a day from `job_id` and `day` lines, numbering it, or finds the one there is; answers its id.
-pub const SAVE: Declaration =
-    openworks_core::create!("save", needs: Write, queries: [jobs::GET, FIND, series::NEXT, ADD], save);
+pub const SAVE: Declaration = openworks_core::create!("save", needs: Write, queries: [jobs::GET, FIND, series::NEXT, orgs::UTC_OFFSET, ADD], save);
 
 /// Lists the hours of the report with the body's id, as records of kind `report_hours`.
 pub const HOURS: Declaration =

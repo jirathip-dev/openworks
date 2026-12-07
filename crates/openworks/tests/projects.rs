@@ -13,10 +13,10 @@ use std::sync::Barrier;
 use std::thread;
 
 use memory::{T0, ok, send};
-use openworks::Openworks;
-use openworks_core::{Fail, Hours, Id, Role, Row, Tx, Value};
+use openworks::{Openworks, Period, Series};
+use openworks_core::{Declaration, Fail, Hours, Id, Mount, Reach, Role, Row, Tx, Value};
 use openworks_db::{
-    AUDIT, EVENT, clients, events, jobs, lost_reasons, members, plans, project_members, project_roles, projects,
+    AUDIT, EVENT, clients, events, jobs, lost_reasons, members, orgs, plans, project_members, project_roles, projects,
     series, sites, stages, tasks,
 };
 
@@ -39,6 +39,7 @@ struct Store {
     events: Vec<Value>,
     trail: Vec<Row>,
     refs: Vec<(&'static str, Value, Value, Value)>,
+    zones: Vec<Row>,
     audits: usize,
 }
 
@@ -351,6 +352,18 @@ fn on_job(table: &[Row], p: &[Value], sort: usize) -> Vec<Row> {
 }
 
 impl Store {
+    fn zone_rows(&mut self, sql: &'static str, p: &[Value]) -> Option<Vec<Row>> {
+        if sql.starts_with("update works.orgs set utc_offset") {
+            self.zones.retain(|row| row[0] != p[0]);
+            self.zones.push(p.to_vec());
+            Some(Vec::new())
+        } else if sql.starts_with("select utc_offset") {
+            Some(of_org(&self.zones, &p[0]))
+        } else {
+            None
+        }
+    }
+
     fn plan_rows(&mut self, sql: &'static str, p: &[Value]) -> Option<Vec<Row>> {
         let linked = |group: &Value| {
             let mut ids: Vec<&str> = self
@@ -444,7 +457,8 @@ impl Tx for Store {
             }
             sites::GET => keyed(&self.sites, p),
             _ => match self
-                .reads(sql, p)
+                .zone_rows(sql, p)
+                .or_else(|| self.reads(sql, p))
                 .or_else(|| self.plan_rows(sql, p))
                 .or_else(|| self.imports(sql, p))
             {
@@ -1600,4 +1614,66 @@ fn an_import_line_out_of_shape_imports_nothing() {
     assert_eq!(kept(&host.store()), [0; 5]);
     assert_eq!(host.store().audits, audits);
     assert_eq!(send(&openworks, "/projects/import", "manager", SPINE).status, 403);
+}
+
+const NEW_YEAR_2027_UTC: i64 = 1_798_761_600_000;
+const HALF_PAST_MIDNIGHT_BANGKOK: i64 = 30 * 60 * 1000 - 7 * 60 * 60 * 1000;
+
+#[test]
+fn a_job_number_takes_its_year_in_the_orgs_time_zone() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    set_up(&openworks);
+    let (_, job) = planned(&openworks, "Hall");
+    assert_eq!(ok(send(&openworks, "/orgs/zone", "owner", "+07:00")), "+07:00");
+    host.set_clock(NEW_YEAR_2027_UTC + HALF_PAST_MIDNIGHT_BANGKOK - T0);
+
+    assert_eq!(
+        status(&openworks, "/jobs/open", "owner", &job),
+        (200, "J-2027-1".to_owned())
+    );
+}
+
+const MARCH_2027_UTC: i64 = 1_803_859_200_000;
+
+const MONTHLY: Series = Series {
+    key: "monthly",
+    pattern: "M-{period}-{n}",
+    period: Period::Month,
+};
+
+const NUMBER: Declaration = openworks_core::write!("number", needs: Write, queries: [series::NEXT, orgs::UTC_OFFSET], |call, tx| {
+    MONTHLY.next(call, tx)
+});
+
+#[test]
+fn a_monthly_number_takes_its_month_in_the_orgs_time_zone() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host)
+        .mount(Mount::new("/monthly", "monthly").operation(&NUMBER, Reach::Org))
+        .build()
+        .unwrap();
+    let number = |credential: &str| status(&openworks, "/monthly/number", credential, "");
+    ok(send(&openworks, "/orgs/zone", "owner", "+07:00"));
+    host.set_clock(MARCH_2027_UTC + HALF_PAST_MIDNIGHT_BANGKOK - T0);
+
+    assert_eq!(number("owner"), (200, "M-2027-03-1".to_owned()));
+    assert_eq!(number("other"), (200, "M-2027-02-1".to_owned()));
+    assert_eq!(ok(send(&openworks, "/orgs/zone", "owner", "-05:30")), "-05:30");
+    host.set_clock(MARCH_2027_UTC + 5 * 60 * 60 * 1000 - T0);
+    assert_eq!(number("owner"), (200, "M-2027-02-1".to_owned()));
+}
+
+#[test]
+fn a_time_zone_is_an_offset_from_minus_twelve_to_plus_fourteen_hours() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+
+    for zone in ["+14:00", "-12:00", "+05:45", "+00:00"] {
+        assert_eq!(ok(send(&openworks, "/orgs/zone", "owner", zone)), zone);
+    }
+    for zone in ["07:00", "+7:00", "+07:60", "+14:30", "-12:30", "UTC", "Asia/Bangkok"] {
+        assert_eq!(send(&openworks, "/orgs/zone", "owner", zone).status, 400, "{zone}");
+    }
+    assert_eq!(send(&openworks, "/orgs/zone", "member", "+07:00").status, 403);
 }

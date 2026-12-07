@@ -25,7 +25,7 @@ fn text(value: &str) -> Value {
 
 fn rows(table: &str) -> Vec<Row> {
     match table {
-        "orgs" => vec![vec![text("First org"), Value::Int(7)]],
+        "orgs" => vec![vec![text("First org"), Value::Int(7), Value::Int(420)]],
         "clients" => vec![
             vec![text("c1"), text("Acme, \"North\""), Value::Null, Value::Null],
             vec![text("c2"), text("Bolt"), text("ref-2"), Value::Int(9)],
@@ -130,7 +130,10 @@ fn an_owner_exports_the_company_as_a_zip_of_one_csv_per_table_and_the_files() {
         (*crc, String::from_utf8(data.clone()).unwrap())
     };
     assert_eq!(entry("files/f1"), (0xCBF4_3926, "123456789".to_owned()));
-    assert_eq!(entry("orgs.csv").1, "name,created_at\r\nFirst org,7\r\n");
+    assert_eq!(
+        entry("orgs.csv").1,
+        "name,created_at,utc_offset_minutes\r\nFirst org,7,420\r\n"
+    );
     assert_eq!(
         entry("clients.csv").1,
         "client_id,name,host_ref,deactivated_at\r\nc1,\"Acme, \"\"North\"\"\",,\r\nc2,Bolt,ref-2,9\r\n"

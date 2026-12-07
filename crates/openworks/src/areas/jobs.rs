@@ -3,7 +3,7 @@ use openworks_core::{
     Word, WorkDays,
 };
 use openworks_db::jobs::{GET as GET_SQL, LIST as LIST_SQL, MOVE, PLAN, SAVE as SAVE_SQL};
-use openworks_db::{projects, series, stages};
+use openworks_db::{orgs, projects, series, stages};
 
 use crate::clients::{changed, lines, org};
 use crate::projects::{first, plain, project, reaching, record, records, reopened, text};
@@ -30,8 +30,7 @@ pub const RESCHEDULE: Declaration =
     openworks_core::write!("reschedule", needs: Write, queries: [GET_SQL, PLAN], reschedule);
 
 /// Opens the proposed job with the body's id straight from the planner and answers its number.
-pub const OPEN: Declaration =
-    openworks_core::write!("open", needs: Write, queries: [GET_SQL, series::NEXT, MOVE], open_planned);
+pub const OPEN: Declaration = openworks_core::write!("open", needs: Write, queries: [GET_SQL, series::NEXT, orgs::UTC_OFFSET, MOVE], open_planned);
 
 /// Finishes an open job from `id` and `actual_end` lines.
 pub const FINISH: Declaration = openworks_core::write!("finish", needs: Write, queries: [GET_SQL, MOVE], finish);
