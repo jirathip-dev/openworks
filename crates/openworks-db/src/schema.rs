@@ -112,4 +112,5 @@ tables! {
         "signature", "reason", "done_at", "proof"
     ],
     "delivery_photos": ["attachment_id", "delivery_id"],
+    "notifications": ["item_id", "person_id", "kind", "cause", "what", "why", "link", "at", "read_at", "resolved_at"],
 }

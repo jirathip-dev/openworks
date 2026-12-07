@@ -289,7 +289,7 @@ impl Store {
     }
 
     fn imports(&mut self, sql: &'static str, p: &[Value]) -> Option<Vec<Row>> {
-        let (org, id, blank) = (p[0].clone(), p[1].clone(), text(""));
+        let (org, id, blank) = (p[0].clone(), p.get(1).cloned()?, text(""));
         let added = match sql {
             clients::IMPORT => vec![(clients::ADD, p[..4].to_vec())],
             sites::IMPORT => vec![(sites::ADD, p[..6].to_vec())],

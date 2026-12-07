@@ -56,7 +56,7 @@ fn content(db: &mut Client, org: &str) -> Vec<(String, String)> {
             let sql = format!(
                 "select coalesce(jsonb_agg(kept order by kept::text), '[]')::text from ( \
                  select (select jsonb_object_agg(key, value) from jsonb_each(to_jsonb(t)) \
-                 where key <> 'at' and key not like '%\\_id' and key not like '%\\_at') as kept \
+                 where key not in ('at', 'cause', 'link') and key not like '%\\_id' and key not like '%\\_at') as kept \
                  from works.{table} t where org_id = $1) rows"
             );
             let rows = one(db, &sql, org);

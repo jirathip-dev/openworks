@@ -234,6 +234,7 @@ impl<H: Host> Openworks<H> {
                     .flat_map(|extension| extension.queries.iter().copied()),
             )
             .chain(due::JOBS.iter().flat_map(|job| job.queries.iter().copied()))
+            .chain(crate::notifications::SYNC.iter().copied())
             .chain([
                 openworks_db::AUDIT,
                 openworks_db::EVENT,
@@ -344,9 +345,9 @@ impl<H: Host> Openworks<H> {
         let key = idempotency::create_key(declaration.kind(), key)?;
         let changes = matches!(declaration.kind(), Kind::Write | Kind::Create);
         let mut answered = None;
-        let mut committed = None;
+        let mut committed = Vec::new();
         self.host.transact(&mut |tx| {
-            committed = None;
+            committed = Vec::new();
             let who = sign(tx)?;
             if who.role.grants(declaration.needs()).is_none() {
                 return Err(Fail::Needs(declaration.needs()));
@@ -379,16 +380,13 @@ impl<H: Host> Openworks<H> {
                 if let Some(key) = key {
                     idempotency::keep(tx, &change, key, &answer)?;
                 }
-                for hook in &self.hooks {
-                    hook.before_commit(&change)?;
-                }
-                committed = Some(change);
+                committed = self.with_notifications(&call, tx, change)?;
             }
             answered = Some(answer);
             Ok(())
         })?;
-        if let Some(change) = committed {
-            self.after_commit(&change);
+        for change in &committed {
+            self.after_commit(change);
         }
         answered.ok_or_else(|| Fail::Store("the transaction ran no work".to_owned()))
     }
@@ -412,6 +410,28 @@ impl<H: Host> Openworks<H> {
                 Ok(json::page(&records, &extended))
             }
         }
+    }
+
+    fn with_notifications(&self, call: &Call, tx: &mut dyn Tx, change: Change) -> Result<Vec<Change>, Fail> {
+        let queries = crate::notifications::SYNC;
+        let items = crate::notifications::sync(call, &mut Declared { tx: &mut *tx, queries })?;
+        let mut changes = Vec::with_capacity(items.len() + 1);
+        for body in items {
+            let item = Change {
+                operation: "notifications.add".to_owned(),
+                body,
+                ..change.clone()
+            };
+            self.trail(tx, &item)?;
+            changes.push(item);
+        }
+        changes.insert(0, change);
+        for change in &changes {
+            for hook in &self.hooks {
+                hook.before_commit(change)?;
+            }
+        }
+        Ok(changes)
     }
 
     fn after_commit(&self, change: &Change) {
