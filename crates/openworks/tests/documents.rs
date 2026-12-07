@@ -11,7 +11,7 @@ mod memory;
 mod table;
 
 use memory::{T0, ok, send};
-use openworks::{Openworks, Response};
+use openworks::{Openworks, Request, Response};
 use openworks_core::{Fail, Row, Tx, Value};
 use openworks_db::{attachments, document_types, jobs, orgs, required_documents, seats, worker_documents, workers};
 use table::{Trail, select, text};
@@ -50,8 +50,11 @@ impl Store {
         self.documents.iter().find(|row| row[6] == *id)
     }
 
-    fn file(&self, id: &Value) -> &Row {
-        self.files.iter().find(|row| row[1] == *id).unwrap()
+    fn file(&self, id: &Value) -> Row {
+        if *id == Value::Null {
+            return vec![Value::Null; 5];
+        }
+        self.files.iter().find(|row| row[1] == *id).unwrap().clone()
     }
 
     fn held(&self, p: &[Value]) -> Vec<Row> {
@@ -63,10 +66,10 @@ impl Store {
                 let file = self.file(&d[4]);
                 cols(&[
                     (d, &[1, 3]),
-                    (file, &[3, 4]),
+                    (&file, &[3, 4]),
                     (d, &[5, 7, 8]),
                     (&vec![earlier], &[0]),
-                    (d, &[9, 10]),
+                    (d, &[9, 10, 11]),
                 ])
             })
             .collect();
@@ -80,10 +83,10 @@ impl Store {
             .filter_map(|o| {
                 Some(cols(&[
                     (o, &[1]),
-                    (self.file(&o[4]), &[3, 4]),
+                    (&self.file(&o[4]), &[3, 4]),
                     (o, &[5, 7, 8]),
                     (self.replaced(&o[1])?, &[7, 8]),
-                    (o, &[9, 10]),
+                    (o, &[9, 10, 11]),
                 ]))
             })
             .collect();
@@ -127,9 +130,32 @@ fn fixed(sql: &str, p: &[Value]) -> Option<Vec<Row>> {
     })
 }
 
+impl Store {
+    fn imports(&mut self, sql: &str, p: &[Value]) -> Option<Vec<Row>> {
+        Some(match sql {
+            worker_documents::IMPORT => {
+                if !self.documents.iter().any(|d| d[0] == p[0] && d[12] == p[12]) {
+                    self.documents.push(p.to_vec());
+                }
+                Vec::new()
+            }
+            worker_documents::SOURCE => (self.documents.iter())
+                .filter(|d| d[0] == p[0] && d[12] == p[1])
+                .map(|d| {
+                    let replaced = Value::Int(i64::from(self.replaced(&d[1]).is_some()));
+                    vec![d[1].clone(), d[2].clone(), d[3].clone(), replaced]
+                })
+                .collect(),
+            attachments::FIND => select(&self.files, |row| row[..2] == p[..2]),
+            _ => return None,
+        })
+    }
+}
+
 impl Tx for Store {
     fn run(&mut self, sql: &'static str, p: &[Value]) -> Result<Vec<Row>, Fail> {
-        if let Some(rows) = self.trail.run(sql, p).or_else(|| fixed(sql, p)) {
+        let rows = self.trail.run(sql, p).or_else(|| fixed(sql, p));
+        if let Some(rows) = rows.or_else(|| self.imports(sql, p)) {
             return Ok(rows);
         }
         Ok(match sql {
@@ -158,7 +184,7 @@ impl Tx for Store {
                 Vec::new()
             }
             worker_documents::ADD => {
-                self.documents.push(p.to_vec());
+                self.documents.push([p, &[Value::Null, Value::Null]].concat());
                 Vec::new()
             }
             worker_documents::CURRENT => {
@@ -233,7 +259,7 @@ fn replace_links_the_new_document_to_the_old_and_earlier_versions_show_who_repla
     assert_eq!(rows[1][1..4], [text(&new), text("w1"), text("first_aid")]);
     assert_eq!(rows[1][6], text(&old));
     let earlier = format!(
-        r#"[{{"id":"{old}","name":"card.pdf","size":12,"expires_on":"2027-03-10","added_by":"manager","added_at":{T0},"replaced_by":"owner","replaced_at":{},"number":null,"issued_on":null,"ext":{{}}}}]"#,
+        r#"[{{"id":"{old}","name":"card.pdf","size":12,"expires_on":"2027-03-10","added_by":"manager","added_at":{T0},"replaced_by":"owner","replaced_at":{},"number":null,"issued_on":null,"link":null,"ext":{{}}}}]"#,
         T0 + DAY
     );
     assert_eq!(ok(post("earlier", "viewer", "w1\nfirst_aid")), earlier);
@@ -378,8 +404,8 @@ fn each_version_keeps_its_number_and_issue_date_and_reads_show_the_number_masked
     ));
 
     let rows = host.store().documents.clone();
-    assert_eq!(rows[0][9..], [text("AB-1234567"), text("2024-03-11")]);
-    assert_eq!(rows[1][9..], [text("XY-99887766"), text("2026-03-01")]);
+    assert_eq!(rows[0][9..11], [text("AB-1234567"), text("2024-03-11")]);
+    assert_eq!(rows[1][9..11], [text("XY-99887766"), text("2026-03-01")]);
     for (path, body, shown) in [
         ("held", "w1", r#""number":"••••7766","issued_on":"2026-03-01""#),
         (
@@ -423,4 +449,194 @@ fn each_version_keeps_its_number_and_issue_date_and_reads_show_the_number_masked
     let same_day = "w2\nfirst_aid\n2027-01-02\n\n2027-01-02\nx.pdf\nx";
     ok(post("upload", "owner", same_day));
     assert_eq!(host.store().documents.len(), 4);
+}
+
+fn import(openworks: &Openworks<&TestHost>, path: &str, body: &str) -> Response {
+    openworks.handle(&Request {
+        path: format!("/documents/{path}"),
+        credential: "manager".to_owned(),
+        idempotency_key: None,
+        body: body.to_owned(),
+    })
+}
+
+fn imported(host: &TestHost, source: &str) -> String {
+    let documents = host.store().documents.clone();
+    let Some(Value::Text(id)) = documents.iter().find(|d| d[12] == text(source)).map(|d| d[1].clone()) else {
+        panic!("no document from {source}");
+    };
+    id
+}
+
+fn card(openworks: &Openworks<&TestHost>) -> String {
+    ok(send(openworks, "/files/attach", "owner", "imports\ncard.pdf\nthe card"))
+}
+
+const LINK: &str = "https://files.example/w1/first-aid.pdf";
+
+#[test]
+fn importing_the_same_source_twice_adds_nothing_the_second_time() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    setup(&openworks);
+    let card = card(&openworks);
+    let body = format!(
+        "src-1\tw1\tfirst_aid\t{card}\tAB-1234567\t2023-03-01\t2025-03-01\t1600000000000\t\n\
+         src-2\tw1\tfirst_aid\t{LINK}\t\t\t2027-03-01\t1700000000000\tsrc-1\n\
+         src-3\tw2\trigging\thttps://files.example/w2/rigging.pdf\t\t\t\t\t"
+    );
+
+    let first = ok(import(&openworks, "import", &body));
+    assert_eq!(first, "first_aid\tadded 2\talready 0\nrigging\tadded 1\talready 0");
+    let once = host.store().documents.clone();
+    assert_eq!(once.len(), 3);
+
+    let again = ok(import(&openworks, "import", &body));
+    assert_eq!(again, "first_aid\tadded 0\talready 2\nrigging\tadded 0\talready 1");
+    assert_eq!(host.store().documents, once);
+
+    let renewed = format!("{body}\nsrc-4\tw2\trigging\thttps://files.example/w2/rigging-2.pdf\t\t\t\t\tsrc-3");
+    let later = ok(import(&openworks, "import", &renewed));
+    assert_eq!(later, "first_aid\tadded 0\talready 2\nrigging\tadded 1\talready 1");
+    let documents = host.store().documents.clone();
+    assert_eq!(
+        (documents.len(), &documents[3][6]),
+        (4, &text(&imported(&host, "src-3")))
+    );
+}
+
+#[test]
+fn an_imported_chain_of_versions_shows_as_current_plus_earlier_versions_with_its_original_dates() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    setup(&openworks);
+    let card = card(&openworks);
+    let (first, second, third) = (1_600_000_000_000_i64, 1_650_000_000_000_i64, 1_690_000_000_000_i64);
+    let body = format!(
+        "v1\tw1\tfirst_aid\t{card}\tAB-1234567\t2019-03-01\t2021-03-01\t{first}\t\n\
+         v2\tw1\tfirst_aid\thttps://files.example/w1/2021.pdf\t\t\t2023-03-01\t{second}\tv1\n\
+         v3\tw1\tfirst_aid\t{LINK}\tXY-99887766\t2023-02-20\t2029-03-01\t{third}\tv2"
+    );
+    ok(import(&openworks, "import", &body));
+    let [v1, v2, v3] = ["v1", "v2", "v3"].map(|source| imported(&host, source));
+
+    let held = ok(send(&openworks, "/documents/held", "viewer", "w1"));
+    let current = format!(
+        r#"{{"id":"{v3}","worker_id":"w1","type":"first_aid","standing":"valid","name":null,"size":null,"expires_on":"2029-03-01","added_by":"manager","added_at":{third},"earlier":2,"number":"••••7766","issued_on":"2023-02-20","link":"{LINK}","ext":{{}}}}"#
+    );
+    assert!(held.contains(&current), "{held}");
+    let earlier = format!(
+        r#"[{{"id":"{v2}","name":null,"size":null,"expires_on":"2023-03-01","added_by":"manager","added_at":{second},"replaced_by":"manager","replaced_at":{third},"number":null,"issued_on":null,"link":"https://files.example/w1/2021.pdf","ext":{{}}}},{{"id":"{v1}","name":"card.pdf","size":8,"expires_on":"2021-03-01","added_by":"manager","added_at":{first},"replaced_by":"manager","replaced_at":{second},"number":"••••4567","issued_on":"2019-03-01","link":null,"ext":{{}}}}]"#
+    );
+    assert_eq!(
+        ok(send(&openworks, "/documents/earlier", "viewer", "w1\nfirst_aid")),
+        earlier
+    );
+    assert_eq!(ok(send(&openworks, "/documents/file", "viewer", &v1)), "the card");
+}
+
+#[test]
+fn a_linked_file_document_judges_valid_or_not_like_any_other_and_can_be_replaced_by_an_upload() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    let post = |path: &str, who: &str, body: &str| send(&openworks, &format!("/documents/{path}"), who, body);
+    setup(&openworks);
+    host.set_clock(MARCH_9_UTC - T0);
+    let body = format!(
+        "a\tw1\tfirst_aid\t{LINK}\t\t\t2026-03-16\t\t\n\
+         b\tw2\tfirst_aid\thttps://files.example/w2/first-aid.pdf\t\t\t2026-03-14\t\t\n\
+         c\tw2\trigging\thttps://files.example/w2/rigging.pdf\t\t\t\t\t"
+    );
+    ok(import(&openworks, "import", &body));
+    let linked = imported(&host, "a");
+
+    let crew = ok(post("crew", "viewer", "j1"));
+    for shown in [
+        r#""id":"s1","worker_id":"w1","title":"Lead","chip":"expiring""#,
+        r#""id":"s2","worker_id":"w2","title":"Rigger","chip":"not_valid""#,
+        r#""type":"first_aid","standing":"before""#,
+        r#""type":"rigging","standing":"valid""#,
+    ] {
+        assert!(crew.contains(shown), "{shown} {crew}");
+    }
+    let during = format!(
+        r#""id":"s1/first_aid","seat_id":"s1","type":"first_aid","standing":"during","document_id":"{linked}","expires_on":"2026-03-16","number":null,"issued_on":null,"link":"{LINK}""#
+    );
+    assert!(crew.contains(&during), "{crew}");
+    let held = ok(post("held", "viewer", "w1"));
+    assert!(
+        held.contains(r#""name":null,"size":null"#) && held.contains(LINK),
+        "{held}"
+    );
+    assert_eq!(post("file", "viewer", &linked).status, 404);
+
+    let scan = ok(post(
+        "replace",
+        "manager",
+        &format!("{linked}\n2026-03-19\n\n\nscan.pdf\nthe scan"),
+    ));
+    let held = ok(post("held", "viewer", "w1"));
+    let current = format!(r#""id":"{scan}","worker_id":"w1","type":"first_aid","standing":"valid","name":"scan.pdf""#);
+    assert!(
+        held.contains(&current) && held.contains(r#""link":null"#) && !held.contains(LINK),
+        "{held}"
+    );
+    let earlier = ok(post("earlier", "viewer", "w1\nfirst_aid"));
+    assert!(
+        earlier.starts_with(&format!(r#"[{{"id":"{linked}","name":null"#)) && earlier.contains(LINK),
+        "{earlier}"
+    );
+    assert_eq!(ok(post("file", "viewer", &scan)), "the scan");
+    let crew = ok(post("crew", "viewer", "j1"));
+    assert!(
+        crew.contains(r#""id":"s1","worker_id":"w1","title":"Lead","chip":"valid""#),
+        "{crew}"
+    );
+}
+
+const UNMAPPED: &str = "s4\tw9\tfirst_aid\thttps://x.example\t\t\t\t\t|no worker w9
+s5\tw1\tnot_a_type\thttps://x.example\t\t\t\t\t|no document type not_a_type
+s6\tw2\tfirst_aid\thttps://x.example\t\t2027-01-02\t2027-01-01\t\t|a document issued on 2027-01-02 cannot expire before it, on 2027-01-01
+s7\tw2\tfirst_aid\t2027-01-01\t\t\t\t\t|no stored file or http(s) link 2027-01-01
+s8\tw2\tfirst_aid\thttps://x.example\t\t\t\t\tgone|no source gone on an earlier line or copied before
+s1\tw2\tfirst_aid\thttps://x.example\t\t\t\t\t|source s1 is on an earlier line
+s10\tw1\tfirst_aid\thttps://x.example\t\t\t\t\t|worker w1 holds a first_aid document already: s10 must name the one it replaces
+s11\tw1\tfirst_aid|an import line is source, worker, type, file, number, issued_on, expires_on, added_at and replaces
+s12\tw2\tfirst_aid\thttps://x.example\t\t\t\tsoon\t|added_at is not a time in milliseconds: soon
+s13\tw1\tfirst_aid\thttps://x.example\t\t\t\t\ts1|source s1 is replaced already
+s14\tw2\tfirst_aid\thttps://x.example\t\t\t\t\ts1|source s1 is another worker's or type's document";
+
+#[test]
+fn a_dry_run_reports_counts_per_type_and_every_row_it_could_not_map_writing_nothing() {
+    let host = TestHost::default();
+    let openworks = Openworks::new(&host).build().unwrap();
+    setup(&openworks);
+    let card = card(&openworks);
+    let mapped = format!(
+        "s1\tw1\tfirst_aid\t{LINK}\t\t\t\t\t\ns2\tw2\trigging\t{card}\tN-1\t\t\t\t\ns3\tw1\tfirst_aid\t{LINK}\t\t\t\t\ts1"
+    );
+    let rows: Vec<(&str, &str)> = UNMAPPED.lines().map(|row| row.split_once('|').unwrap()).collect();
+    let body = [mapped.clone()]
+        .into_iter()
+        .chain(rows.iter().map(|(line, _)| (*line).to_owned()));
+    let body = body.collect::<Vec<_>>().join("\n");
+    let counts = "first_aid\tadded 2\talready 0\nrigging\tadded 1\talready 0";
+    let lines = rows.iter().enumerate().map(|(at, (line, why))| {
+        let source = line.split('\t').next().unwrap();
+        format!("\nline {}\t{source}\t{why}", at + 4)
+    });
+    let report = format!("{counts}{}", lines.collect::<String>());
+    let before = host.store().files.len();
+
+    assert_eq!(ok(import(&openworks, "import-check", &body)), report);
+    let store = host.store().clone();
+    assert_eq!((store.documents.len(), store.files.len()), (0, before));
+    refused(&import(&openworks, "import", &body), 400, "line 4\ts4\tno worker w9");
+    assert_eq!(ok(import(&openworks, "import-check", &mapped)), counts);
+    assert_eq!(host.store().documents.len(), 0);
+    refused(
+        &send(&openworks, "/documents/import-check", "member", &body),
+        403,
+        "needs documents",
+    );
 }

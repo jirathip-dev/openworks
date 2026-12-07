@@ -135,3 +135,21 @@ test("a document's number shows masked to its last 4 characters with its issue d
   assert.equal(subtitle("other-d41"), "d41.pdf · No. •••• · added 2 Dec 2024 · expires 2 Jun 2030");
   assert.ok(!JSON.stringify(popover).includes("WAH-"));
 });
+
+test("a linked file shows as linked file and its View opens the link, in the card and its earlier versions; Replace uploads over it", async () => {
+  const url = "https://files.example/w2/height.pdf";
+  const linked = { ...held("d33", "Working at height", "before", "2026-12-11", [{ ...old("d32", "Ana Silva", "2024-12-02"), link: "https://files.example/w2/height-2022.pdf" }]), link: url };
+  const popover = modal(await drawn([{ ...ben, needed: [{ key: "height", type: "Working at height", held: linked }], other: [] }]), "documents-w2");
+  const card = find(popover.blocks, "need-height");
+  assert.deepEqual(card?.type === "card" && card.subtitle, { text: "linked file · added 2 Dec 2024 · expires Fri 11 Dec, before the job starts", tone: "bad" });
+  const acts = find(popover.blocks, "acts-d33");
+  assert.deepEqual(acts?.type === "card" && acts.buttons, [
+    { type: "button", id: "view-d33", label: "View", tap: { url } },
+    { type: "button", id: "replace-d33", label: "Replace", action: "document-replace", values: { document: "d33" }, style: "primary" },
+  ]);
+  const version = find(popover.blocks, "version-d32");
+  assert.deepEqual(version?.type === "card" && [version.subtitle, version.buttons], [
+    "linked file · added 30 Nov 2022 · expired 1 Dec 2024",
+    [{ type: "button", id: "view-d32", label: "View", tap: { url: "https://files.example/w2/height-2022.pdf" } }],
+  ]);
+});

@@ -214,8 +214,8 @@ fn day(line: &str) -> Result<Option<Date>, Fail> {
     }
 }
 
-fn add(call: &Call, tx: &mut dyn Tx, version: &Version) -> Result<String, Fail> {
-    let (expires_on, issued_on) = (day(version.expires_on)?, day(version.issued_on)?);
+pub(crate) fn dated(expires_on: &str, issued_on: &str) -> Result<(Option<Date>, Option<Date>), Fail> {
+    let (expires_on, issued_on) = (day(expires_on)?, day(issued_on)?);
     if let (Some(issued), Some(expires)) = (issued_on, expires_on)
         && issued > expires
     {
@@ -223,6 +223,11 @@ fn add(call: &Call, tx: &mut dyn Tx, version: &Version) -> Result<String, Fail> 
             "a document issued on {issued} cannot expire before it, on {expires}"
         )));
     }
+    Ok((expires_on, issued_on))
+}
+
+fn add(call: &Call, tx: &mut dyn Tx, version: &Version) -> Result<String, Fail> {
+    let (expires_on, issued_on) = dated(version.expires_on, version.issued_on)?;
     let optional = |line: Option<String>| line.map_or(Value::Null, |line| text(&line));
     let tag = format!("{TAG}{}", version.worker);
     let file = store(call, tx, &tag, version.name, version.content.as_bytes())?;
@@ -288,6 +293,7 @@ fn held(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
                 "earlier",
                 "number",
                 "issued_on",
+                "link",
             ]
             .into_iter()
             .zip(values),
@@ -315,6 +321,7 @@ fn earlier(who: &Who, tx: &mut dyn Tx, body: &str) -> Result<Vec<Record>, Fail> 
         "replaced_at",
         "number",
         "issued_on",
+        "link",
     ];
     records(rows, &fields)
 }
@@ -386,6 +393,7 @@ fn need(seat_id: &str, key: &str, standing: Standing, document: Option<&Row>) ->
         ("expires_on", column(EXPIRES)),
         ("number", column(NUMBERED)),
         ("issued_on", column(NUMBERED + 1)),
+        ("link", column(NUMBERED + 2)),
     ];
     Record {
         id: Id(format!("{seat_id}/{key}")),

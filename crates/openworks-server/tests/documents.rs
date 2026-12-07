@@ -130,6 +130,7 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
         Value::Int(1),
         text("N-d2"),
         Value::Null,
+        Value::Null,
     ];
     assert_eq!(read(worker_documents::HELD, &["w1"]), [held]);
     let earlier = [
@@ -143,11 +144,70 @@ fn the_database_reads_the_current_document_its_earlier_versions_and_a_job_s_requ
         Value::Int(2),
         text("N-d1"),
         Value::Null,
+        Value::Null,
     ];
     assert_eq!(read(worker_documents::EARLIER, &["w1", "first_aid"]), [earlier]);
     let required = read(required_documents::LIST, &["j1"]);
     assert_eq!(
         required,
         [vec![text("Lead"), text("first_aid")], vec![text(""), text("rigging")]]
+    );
+}
+
+type Imported<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a str, Option<&'a str>);
+
+fn import(store: &Store, org: &Value, (id, file, link, source, replaces): Imported) -> bool {
+    let optional = |value: Option<&str>| value.map_or(Value::Null, text);
+    let [nothing, at, by] = [Value::Null, Value::Int(7), text("p1")];
+    let (who, what) = (text("w2"), text("first_aid"));
+    let row = [
+        org.clone(),
+        text(id),
+        who,
+        what,
+        optional(file),
+        nothing.clone(),
+        optional(replaces),
+        by,
+        at,
+    ];
+    let params = [&row[..], &[nothing.clone(), nothing, optional(link), text(source)]].concat();
+    run(store, worker_documents::IMPORT, &params).is_ok()
+}
+
+#[test]
+#[ignore = "needs a Postgres in OPENWORKS_TEST_DATABASE_URL; the local/postgres gate runs it"]
+fn the_database_imports_a_source_once_and_keeps_a_link_in_place_of_a_file() {
+    let (store, org) = seeded();
+    let link = "https://files.example/w2.pdf";
+    let tried = [
+        ("i1", None, Some(link), "src-1", None),
+        ("i2", Some("a5"), None, "src-1", None),
+        ("i3", None, None, "src-3", None),
+        ("i4", Some("a5"), Some(link), "src-4", None),
+        ("i5", Some("a5"), None, "src-5", Some("i1")),
+    ]
+    .map(|document| import(&store, &org, document));
+    assert_eq!(tried, [true, true, false, false, true]);
+    let read = |sql: &'static str, params: &[&str]| {
+        let params: Vec<Value> = [org.clone()]
+            .into_iter()
+            .chain(params.iter().map(|p| text(p)))
+            .collect();
+        run(&store, sql, &params).unwrap()
+    };
+    let replaced = [text("i1"), text("w2"), text("first_aid"), Value::Int(1)];
+    assert_eq!(read(worker_documents::SOURCE, &["src-1"]), [replaced]);
+    assert_eq!(read(worker_documents::SOURCE, &["src-9"]), Vec::<Row>::new());
+    let earlier = read(worker_documents::EARLIER, &["w2", "first_aid"]);
+    let shown = |row: &Row| [0, 1, 2, 10].map(|at| row[at].clone());
+    assert_eq!(
+        earlier.iter().map(shown).collect::<Vec<_>>(),
+        [[text("i1"), Value::Null, Value::Null, text(link)]]
+    );
+    let held = read(worker_documents::HELD, &["w2"]);
+    assert_eq!(
+        held.iter().map(shown).collect::<Vec<_>>(),
+        [[text("i5"), text("a5.pdf"), Value::Int(10), Value::Null]]
     );
 }

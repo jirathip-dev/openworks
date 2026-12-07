@@ -4,7 +4,7 @@ type Day = string;
 
 type Standing = "valid" | "during" | "before" | "expired";
 
-type Numbered = { number?: string; issued?: Day };
+type Numbered = { number?: string; issued?: Day; link?: string };
 
 type Version = Numbered & { id: string; file: string; added: Day; expires?: Day; replacedBy: string; replacedAt: Day };
 
@@ -65,14 +65,14 @@ const button = (id: string, label: string, action: string, values: Record<string
   ...(primary ? { style: "primary" as const } : {}),
 });
 
-const view = (id: string) => button(`view-${id}`, "View", "document-view", { document: id });
+const view = (d: Version | Held): Block => (d.link ? { type: "button", id: `view-${d.id}`, label: "View", tap: { url: d.link } } : button(`view-${d.id}`, "View", "document-view", { document: d.id }));
 
 const masked = (n: string) => {
   const chars = [...n];
   return `••••${chars.length > 4 ? chars.slice(-4).join("") : ""}`;
 };
 
-const file = (d: Version | Held) => [d.file, ...(d.number ? [`No. ${masked(d.number)}`] : []), ...(d.issued ? [`issued ${date(d.issued)}`] : [])].join(" · ");
+const file = (d: Version | Held) => [d.link ? "linked file" : d.file, ...(d.number ? [`No. ${masked(d.number)}`] : []), ...(d.issued ? [`issued ${date(d.issued)}`] : [])].join(" · ");
 
 const line = (h: Held) => `${file(h)} · added ${date(h.added)} · ${h.expires ? until[h.standing](h.expires) : "no expiry"}`;
 
@@ -87,7 +87,7 @@ const earlier = (h: Held): Block => ({
     id: `version-${v.id}`,
     title: `Replaced by ${v.replacedBy}, ${date(v.replacedAt)}`,
     subtitle: `${file(v)} · added ${date(v.added)} · ${v.expires ? `expired ${date(v.expires)}` : "no expiry"}`,
-    buttons: [view(v.id)],
+    buttons: [view(v)],
   })),
 });
 
@@ -106,12 +106,12 @@ const writes = (s: SeatDocuments, n: Needed): Block[] => {
 const required = (s: SeatDocuments, n: Needed): Block => {
   const h = n.held;
   const standing = h ? h.standing : "missing";
-  const buttons = [...(h ? [view(h.id)] : []), ...writes(s, n)];
+  const buttons = [...(h ? [view(h)] : []), ...writes(s, n)];
   const none = s.write ? "No document yet." : "No document yet. Someone with the documents right can upload it.";
   return { type: "card", id: `need-${n.key}`, title: n.type, badge: badges[standing], subtitle: h ? subtitle(h) : { text: none, tone: "bad" }, ...acted(h, buttons) };
 };
 
-const other = (h: Held): Block => ({ type: "card", id: `other-${h.id}`, title: h.type, badge: badges[h.standing], subtitle: subtitle(h), ...acted(h, [view(h.id)]) });
+const other = (h: Held): Block => ({ type: "card", id: `other-${h.id}`, title: h.type, badge: badges[h.standing], subtitle: subtitle(h), ...acted(h, [view(h)]) });
 
 const said = (n: Needed) => {
   const h = n.held;
