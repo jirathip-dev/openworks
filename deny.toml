@@ -53,9 +53,11 @@ allow-wildcard-paths = true
 skip = [
     { crate = "base64@0.22", reason = "jsonwebtoken and postgres-protocol lag ureq's 0.23" },
     { crate = "getrandom@0.2", reason = "ring lags postgres-protocol's 0.4" },
+    { crate = "syn@2", reason = "x509-cert's der_derive lags syn 3 (owner q5577)" },
+    { crate = "const-oid@0.9", reason = "x509-cert's der lags sha2's 0.10 (owner q5577)" },
 ]
 deny = [
-    { crate = "tokio", wrappers = ["tokio-postgres", "postgres", "tokio-util"], reason = "transports live in drover and cooee, never here; only inside the sync postgres driver (owner q4219)" },
+    { crate = "tokio", wrappers = ["tokio-postgres", "postgres", "tokio-util", "tokio-postgres-rustls", "tokio-rustls"], reason = "transports live in drover and cooee, never here; only inside the sync postgres driver (owner q4219)" },
     { crate = "hyper", reason = "transports live in drover and cooee, never here" },
     { crate = "reqwest", reason = "transports live in drover and cooee, never here" },
     { crate = "eframe", reason = "the window is the app's, never this workspace's" },

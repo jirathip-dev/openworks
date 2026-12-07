@@ -1,0 +1,7 @@
+.git
+target*/
+node_modules/
+.brief.md
+.claude/
+CLAUDE.local.md
+.mcp.lane.json

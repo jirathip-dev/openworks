@@ -1,12 +1,15 @@
-growth = 10
+growth = 13
 
 [cargo]
 getrandom = "the server: random API tokens and ids from the OS"
 jsonwebtoken = "the server: checks an OIDC issuer's signed ID token"
 postgres = "the server: the sync Postgres driver behind the store and migrate"
+rustls = "the server: TLS to Postgres when its URL says sslmode=require (Neon accepts only TLS; owner decision q5574); already in the tree through ureq"
 serde_json = "the server: reads the issuer's discovery document, keys and claims; already in the tree through jsonwebtoken"
 sha2 = "the server: keeps API tokens only as their SHA-256 hash"
+tokio-postgres-rustls = "the server: plugs rustls into the Postgres driver for sslmode=require (owner decision q5574)"
 ureq = "the server: HTTPS (rustls) to the OIDC issuer for its discovery document and keys"
+webpki-roots = "the server: the public CA roots that check the Postgres server's TLS certificate (owner decision q5574)"
 
 [npm]
 "@jirathip-dev/blocks" = "web: the renderer, shell and theme CSS writer that draw the default screens; pinned exactly (owner decision q4218)"

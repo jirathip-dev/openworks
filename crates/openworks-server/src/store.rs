@@ -2,12 +2,15 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openworks::{Caller, Files, Host, Via};
 use openworks_core::{Fail, Id, Row, Tx, Value};
+use postgres::config::SslMode;
 use postgres::types::{ToSql, Type};
-use postgres::{Client, NoTls, Transaction};
+use postgres::{Client, Config, NoTls, Transaction};
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::tokens;
 
@@ -41,7 +44,13 @@ struct Pg<'a, 'b>(&'a mut Transaction<'b>);
 impl Store {
     /// Connects to the database at `url`, keeping files under `files`.
     pub fn connect(url: &str, files: PathBuf) -> Result<Self, Fail> {
-        let client = Client::connect(url, NoTls).map_err(stored)?;
+        let config: Config = url.parse().map_err(stored)?;
+        let client = if config.get_ssl_mode() == SslMode::Require {
+            config.connect(tls()?)
+        } else {
+            config.connect(NoTls)
+        }
+        .map_err(stored)?;
         Ok(Self {
             client: RefCell::new(client),
             files: Folder {
@@ -243,6 +252,18 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         }
         text
     })
+}
+
+fn tls() -> Result<MakeRustlsConnect, Fail> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(stored)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(MakeRustlsConnect::new(config))
 }
 
 fn stored(error: impl std::fmt::Display) -> Fail {
