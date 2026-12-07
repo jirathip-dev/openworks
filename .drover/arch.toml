@@ -5,7 +5,9 @@ frozen = [
     "crates/openworks/src/lib.rs",
     "crates/openworks/tests/router.rs",
 ]
-shared = ["Cargo.toml", ".drover/arch.toml", ".drover/rules.md", "README.md"]
+generated = ["Cargo.lock"]
+generate = "sh ci/gen.sh"
+shared = ["Cargo.toml", ".drover/arch.toml", ".drover/rules.md", "README.md", "crates/*/Cargo.toml", "web/package.json"]
 
 [[collect]]
 dir = "migrations"
@@ -20,19 +22,11 @@ dir = ".gatekeeper/gates"
 glob = "*.toml"
 
 [[collect]]
-dir = "crates/openworks-core/src"
-glob = "*.rs"
-
-[[collect]]
 dir = "crates/openworks-db/src/queries"
 glob = "*.rs"
 
 [[collect]]
 dir = "crates/openworks/src/areas"
-glob = "*.rs"
-
-[[collect]]
-dir = "crates/openworks/tests"
 glob = "*.rs"
 
 [comments]
@@ -354,3 +348,7 @@ max_file_lines = 30
 [[size]]
 paths = ["README.md"]
 max_file_lines = 80
+
+[[size]]
+paths = ["crates/*/Cargo.toml", "web/package.json"]
+max_file_lines = 40

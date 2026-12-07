@@ -28,7 +28,8 @@ def run(*args):
 
 def arch(files):
     shutil.rmtree(REPO, ignore_errors=True)
-    for path, text in {**files, ".drover/arch.toml": (ROOT / ".drover/arch.toml").read_text()}.items():
+    toml = re.sub(r"^generated? = .*\n", "", (ROOT / ".drover/arch.toml").read_text(), flags=re.M)
+    for path, text in {**files, ".drover/arch.toml": toml}.items():
         (REPO / path).parent.mkdir(parents=True, exist_ok=True)
         (REPO / path).write_text(text)
     (REPO / ".gatekeeper").mkdir(exist_ok=True)
