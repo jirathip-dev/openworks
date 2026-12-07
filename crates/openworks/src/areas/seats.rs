@@ -17,7 +17,7 @@ pub const LIST: Declaration =
     openworks_core::list!("list", needs: Read, record: "seats", queries: [JOB, LIST_SQL], list);
 
 /// Saves a seat from `id` (empty adds one), `job_id`, `title`, `worker_id` (empty for none) and `number` (empty for none) lines; answers its id.
-pub const SAVE: Declaration = openworks_core::create!("save", right: Right::Plan, queries: [JOB, LIST_SQL, WORKER, DAYS, HELD, ADD, SAVE_SQL], save);
+pub const SAVE: Declaration = openworks_core::create!("save", right: Right::Plan, queries: [JOB, LIST_SQL, WORKER, DAYS, HELD, ADD, ADD_DAY, SAVE_SQL], save);
 
 /// Sets the days the seat works from a body of its `id` line, then one YYYY-MM-DD day a line; answers its id.
 pub const SET_DAYS: Declaration =
@@ -59,20 +59,39 @@ fn save(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         return Err(Fail::Invalid(format!("another seat of the job is number {number}")));
     }
     let worker = optional(worker);
+    if id.is_empty() {
+        return add(call, tx, job_id, title, &worker, numbered, &BTreeSet::new());
+    }
     if worker != Value::Null {
         first(tx.run(WORKER, &[org(who), worker.clone()])?)?;
         let days = tx.run(DAYS, &[org(who), text(id)])?;
         held(who, tx, job_id, &worker, id, days.iter().map(|day| plain(day.first())))?;
     }
-    let adds = id.is_empty();
-    let id = if adds { (call.fresh)().0 } else { id.to_owned() };
-    let params = [org(who), text(&id), text(job_id), text(title), worker, numbered];
-    if adds {
-        tx.run(ADD, &params)?;
-        Ok(id)
-    } else {
-        changed(tx.run(SAVE_SQL, &params)?)
+    let params = [org(who), text(id), text(job_id), text(title), worker, numbered];
+    changed(tx.run(SAVE_SQL, &params)?)
+}
+
+pub(crate) fn add(
+    call: &Call,
+    tx: &mut dyn Tx,
+    job_id: &str,
+    title: &str,
+    worker: &Value,
+    number: Value,
+    days: &BTreeSet<String>,
+) -> Result<String, Fail> {
+    let who = call.who;
+    let id = (call.fresh)().0;
+    if *worker != Value::Null {
+        first(tx.run(WORKER, &[org(who), worker.clone()])?)?;
+        held(who, tx, job_id, worker, &id, days.iter().cloned())?;
     }
+    let params = [org(who), text(&id), text(job_id), text(title), worker.clone(), number];
+    tx.run(ADD, &params)?;
+    for day in days {
+        tx.run(ADD_DAY, &[org(who), text(&id), text(day)])?;
+    }
+    Ok(id)
 }
 
 fn set_days(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {

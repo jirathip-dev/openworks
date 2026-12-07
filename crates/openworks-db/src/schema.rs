@@ -134,4 +134,8 @@ tables! {
         "number", "issued_on", "link", "source_id"
     ],
     "required_documents": ["job_id", "title", "type_key"],
+    "manpower_requests": ["request_id", "job_id", "status", "note", "asked_by", "asked_at"],
+    "manpower_request_days": ["request_id", "day"],
+    "manpower_request_lines": ["line_id", "request_id", "sort", "title", "heads", "hours", "worker_id"],
+    "manpower_request_seats": ["seat_id", "line_id"],
 }

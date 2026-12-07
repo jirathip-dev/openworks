@@ -112,7 +112,7 @@ impl Ledger {
                 .approvals
                 .iter()
                 .filter(|row| live(row))
-                .map(|row| vec![row[2].clone(), row[15].clone(), row[5].clone()])
+                .map(|row| vec![row[2].clone(), row[15].clone(), row[5].clone(), row[3].clone()])
                 .collect(),
             approvals::PROPOSE | approvals::DECIDE => {
                 for row in self.approvals.iter_mut().filter(|row| live(row)) {

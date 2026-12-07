@@ -2,19 +2,26 @@ use std::collections::BTreeSet;
 
 use crate::{Id, Role, Word};
 
-/// A named right: one of the core's four, or one a pack declares under its own key.
+/// A named right: one of the core's five, or one a pack declares under its own key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Right {
     Plan,
     Approve,
     Equipment,
     Documents,
+    Manpower,
     Pack(&'static str),
 }
 
 impl Right {
     /// The core's rights, declared whatever packs are installed.
-    pub const CORE: [Self; 4] = [Self::Plan, Self::Approve, Self::Equipment, Self::Documents];
+    pub const CORE: [Self; 5] = [
+        Self::Plan,
+        Self::Approve,
+        Self::Equipment,
+        Self::Documents,
+        Self::Manpower,
+    ];
 
     /// The right as it is stored and read.
     pub const fn key(self) -> &'static str {
@@ -23,6 +30,7 @@ impl Right {
             Self::Approve => "approve",
             Self::Equipment => "equipment",
             Self::Documents => "documents",
+            Self::Manpower => "manpower",
             Self::Pack(key) => key,
         }
     }

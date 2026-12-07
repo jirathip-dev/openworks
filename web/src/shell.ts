@@ -6,6 +6,7 @@ const links = [
   { id: "projects", screen: "projects", title: "Projects and sites", label: "Projects and sites", icon: "◆" },
   { id: "orders", screen: "orders", title: "Job orders", label: "Job orders", icon: "☰" },
   { id: "reports", screen: "report", title: "Daily report", label: "Daily reports", icon: "✎" },
+  { id: "requests", screen: "request", title: "Manpower request", label: "Manpower requests", icon: "⊕" },
   { id: "approvals", screen: "approvals", title: "Approvals", label: "Approvals", icon: "✓" },
   { id: "crew", screen: "crew", title: "Crew and equipment", label: "Crew and equipment", icon: "◉" },
 ] as const;
@@ -17,7 +18,7 @@ export type Destination = (typeof destinations)[number]["id"];
 
 export type Shell = { org: string | null; waiting: number };
 
-export type SlotName = "pack-today" | "pack-site" | "pack-job" | "pack-crew" | "pack-report" | "pack-order";
+export type SlotName = "pack-today" | "pack-site" | "pack-job" | "pack-crew" | "pack-report" | "pack-order" | "pack-request";
 
 export type Filler = { pack: string; blocks: Block[] };
 

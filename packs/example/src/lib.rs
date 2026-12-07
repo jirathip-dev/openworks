@@ -6,6 +6,16 @@ use openworks_core::{
 /// Counts the changes in each org's event log.
 pub const CHANGES: &str = "select org_id, count(*) from works.events where org_id = $1 group by org_id";
 
+pub(crate) const FILLED: &str = "select l.line_id, count(t.worker_id) from works.manpower_request_lines l left join works.manpower_request_seats s on s.org_id = l.org_id and s.line_id = l.line_id left join works.seats t on t.org_id = s.org_id and t.seat_id = s.seat_id where l.org_id = $1 group by l.line_id";
+
+pub(crate) const LINE: Extension = Extension {
+    record: "manpower_request_lines",
+    key: "example",
+    fields: &[("filled", Type::Int)],
+    queries: &[FILLED],
+    extend: filled,
+};
+
 pub(crate) const EXTENSION: Extension = Extension {
     record: "orgs",
     key: "example",
@@ -52,11 +62,11 @@ const CHECKLIST: Checklist = Checklist {
 
 const SHORT: &str = "#set document(title: \"Handover \" + data.number)\n#data.number #data.template\n\n#for item in data.items [#item.label: #item.answer #for flag in item.flags [(#flag.flag)] \\ ]";
 
-/// The example pack: one right, extension, hook, approval kind, route, print, item kind, checklist and check.
+/// The example pack: one right, two extensions, one hook, approval kind, route, print, item kind, checklist and check.
 pub fn pack() -> Pack {
     Pack {
         rights: vec![HANDOVER],
-        extensions: vec![&EXTENSION],
+        extensions: vec![&EXTENSION, &LINE],
         hooks: vec![Box::new(Bounded)],
         approvals: vec![Approval {
             key: "example.handover",
@@ -107,6 +117,19 @@ fn changes(who: &Who, tx: &mut dyn Tx, _: &[Id]) -> Result<Vec<(Id, Vec<Value>)>
             _ => Err(Fail::Store("a change count row is its org and count".to_owned())),
         })
         .collect()
+}
+
+fn filled(who: &Who, tx: &mut dyn Tx, ids: &[Id]) -> Result<Vec<(Id, Vec<Value>)>, Fail> {
+    let rows = tx.run(FILLED, &[Value::Text(who.org.0.clone())])?;
+    let mut lines = Vec::new();
+    for row in rows {
+        match <[Value; 2]>::try_from(row) {
+            Ok([Value::Text(line), count]) if ids.iter().any(|id| id.0 == line) => lines.push((Id(line), vec![count])),
+            Ok([Value::Text(_), _]) => {}
+            _ => return Err(Fail::Store("a filled row is its line and count".to_owned())),
+        }
+    }
+    Ok(lines)
 }
 
 fn within(answered: &Answered) -> Finding {

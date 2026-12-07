@@ -48,6 +48,11 @@
               "icon": "✎"
             },
             {
+              "label": "Manpower requests",
+              "href": "#requests",
+              "icon": "⊕"
+            },
+            {
               "label": "Approvals",
               "href": "#approvals",
               "icon": "✓"

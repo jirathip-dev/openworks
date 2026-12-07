@@ -4,6 +4,7 @@ const links = [
   { id: "projects", label: "Projects and sites", icon: "◆" },
   { id: "orders", label: "Job orders", icon: "☰" },
   { id: "reports", label: "Daily reports", icon: "✎" },
+  { id: "requests", label: "Manpower requests", icon: "⊕" },
   { id: "approvals", label: "Approvals", icon: "✓" },
   { id: "crew", label: "Crew and equipment", icon: "◉" },
 ];
@@ -583,12 +584,12 @@ const approvals = {
   phone: 1900,
   states: {
     empty: screen("approvals", "Approvals", "approvals", false, [], [
-      chips("which", "which", ["All", "Reports", "Orders"], "All"),
+      chips("which", "which", ["All", "Reports", "Orders", "Requests"], "All"),
       note("none", "Nothing waits for your approval. Daily reports and job orders sent to you appear here."),
       section("decided", "Decided", [list("decided-rows", []), note("decided-none", "Nothing decided yet.")], { side: true }),
     ]),
     filled: screen("approvals", "Approvals", "approvals", true, [], [
-      chips("which", "which", ["All", "Reports", "Orders"], "All"),
+      chips("which", "which", ["All", "Reports", "Orders", "Requests"], "All"),
       { ...ask("r881", "Daily report · Install, Bay 4", "Ana Silva · Tue 1 Dec", []), blocks: [
         { type: "stat", id: "r881-crew", items: [{ label: "people", value: 3 }, { label: "hours", value: 22.5 }] },
         { type: "text", id: "r881-done", markdown: "**Work done**\nFrames up on the north wall: 14 of 18 fixed at the base plate. Sheeting starts tomorrow." },

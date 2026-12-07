@@ -207,7 +207,9 @@ impl Tx for Store {
                 .approvals
                 .iter()
                 .filter(|(id, _, _)| *id == p[1] && !self.decided.contains(id))
-                .map(|(_, project, asker)| vec![text("example.handover"), project.clone(), asker.clone()])
+                .map(|(_, project, asker)| {
+                    vec![text("example.handover"), project.clone(), asker.clone(), text("thing")]
+                })
                 .collect(),
             approvals::DECIDE => {
                 self.decided.push(p[1].clone());
@@ -368,8 +370,11 @@ fn a_company_role_holds_its_words_and_rights() {
     let office = office(None);
     let openworks = openworks(&office);
     for (who, held) in [
-        ("owner", "owner\nplan\napprove\nequipment\ndocuments\nexample.handover"),
-        ("manager", "manager\nplan\napprove\nequipment\ndocuments"),
+        (
+            "owner",
+            "owner\nplan\napprove\nequipment\ndocuments\nmanpower\nexample.handover",
+        ),
+        ("manager", "manager\nplan\napprove\nequipment\ndocuments\nmanpower"),
         ("ada", "member"),
         ("viewer", "viewer"),
     ] {
@@ -377,7 +382,7 @@ fn a_company_role_holds_its_words_and_rights() {
     }
     assert_eq!(
         ok(post(&openworks, "/rights/list", "viewer", "")),
-        "plan\napprove\nequipment\ndocuments\nexample.handover"
+        "plan\napprove\nequipment\ndocuments\nmanpower\nexample.handover"
     );
 }
 
@@ -474,7 +479,7 @@ fn an_extra_gives_one_person_a_right() {
     give(&openworks, "person manager@o.test example.handover");
     assert_eq!(
         mine(&openworks, "manager"),
-        "manager\nplan\napprove\nequipment\ndocuments\nexample.handover"
+        "manager\nplan\napprove\nequipment\ndocuments\nmanpower\nexample.handover"
     );
 }
 
@@ -610,7 +615,10 @@ fn a_host_takes_a_right_away_and_cannot_give_one() {
     give(&openworks, "person ada@o.test approve");
 
     assert_eq!(mine(&openworks, "ada"), "member\nplan");
-    assert_eq!(mine(&openworks, "manager"), "manager\nplan\nequipment\ndocuments");
+    assert_eq!(
+        mine(&openworks, "manager"),
+        "manager\nplan\nequipment\ndocuments\nmanpower"
+    );
 
     let open = office(None);
     let openworks = self::openworks(&open);
@@ -619,7 +627,7 @@ fn a_host_takes_a_right_away_and_cannot_give_one() {
     assert_eq!(post(&openworks, "/projects/archive", "bo", "p1"), needs("plan"));
     assert_eq!(
         mine(&openworks, "manager"),
-        "manager\nplan\napprove\nequipment\ndocuments"
+        "manager\nplan\napprove\nequipment\ndocuments\nmanpower"
     );
     let held = Right::CORE.map(|right| ("manager".to_owned(), right));
     assert_eq!(*open.asked.borrow(), held);

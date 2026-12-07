@@ -1,10 +1,13 @@
-use openworks_core::{Call, Change, Declaration, Fail, Mount, Reach, Right, Scope, Tx, Value, Via, Who, Word};
+use openworks_core::{
+    Approval, Call, Change, Declaration, Fail, Mount, Reach, Right, Scope, Tx, Value, Via, Who, Word,
+};
 use openworks_db::approvals::{
     DECIDE as DECIDE_SQL, KIND, OPEN, PENDING as PENDING_SQL, PROPOSE, RECENT as RECENT_SQL, REOPEN,
     REQUEST as REQUEST_SQL, RESET as RESET_SQL, SAVE_KIND as SAVE_KIND_SQL,
 };
 use openworks_db::attachments::FIND as FILE;
 use openworks_db::projects::GET as PROJECT;
+use openworks_db::{jobs, manpower as requests, seats, workers};
 
 use crate::files::lines;
 use crate::projects::{plain, project, reaching};
@@ -17,11 +20,28 @@ pub const SAVE_KIND: Declaration =
 pub const REQUEST: Declaration =
     openworks_core::create!("request", needs: Write, queries: [KIND, PROJECT, REQUEST_SQL], request);
 
-/// Decides a pending approval someone else asked for from a body of `id yes|no [signature file]`, then a note line, holding its kind's right on its project; an assistant only proposes.
+/// Decides a pending approval someone else asked for from a body of `id yes|no [signature file]`, then a note line, holding its kind's right on its project; an assistant only proposes; a manpower request's yes makes its seats.
 pub const DECIDE: Declaration = openworks_core::write!(
     "decide",
     needs: Write,
-    queries: [OPEN, KIND, PROJECT, FILE, PROPOSE, DECIDE_SQL],
+    queries: [
+        OPEN,
+        KIND,
+        PROJECT,
+        FILE,
+        PROPOSE,
+        DECIDE_SQL,
+        requests::GET,
+        requests::MOVE,
+        requests::DAYS,
+        requests::LINES,
+        requests::LINK,
+        jobs::GET,
+        workers::GET,
+        seats::HELD,
+        seats::ADD,
+        seats::ADD_DAY,
+    ],
     decide
 );
 
@@ -49,7 +69,7 @@ fn save_kind(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             ));
         }
     };
-    if call.approvals.iter().any(|kind| kind.key == key) {
+    if kinds(call).any(|kind| kind.key == key) {
         return Err(Fail::Invalid(format!("a pack holds the kind {key}")));
     }
     let right = declared(call, right)?;
@@ -71,6 +91,7 @@ fn request(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
         ),
         _ => return Err(Fail::Invalid("a request needs a kind and a subject".to_owned())),
     };
+    core_kind(kind)?;
     rule(call, tx, kind)?;
     let id = (call.fresh)().0;
     let asked = tx.run(
@@ -106,7 +127,7 @@ fn decide(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     if !yes && note.is_empty() {
         return Err(Fail::Invalid("a no needs a note".to_owned()));
     }
-    let (kind, on) = open(who, tx, id)?;
+    let (kind, on, subject) = open(who, tx, id)?;
     let rule = rule(call, tx, &kind)?;
     match who.holds(rule.needs) {
         None => return Err(Fail::Needs(rule.needs.into())),
@@ -142,26 +163,34 @@ fn decide(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             signature.map_or(Value::Null, text),
         ],
     )?;
+    if kind == crate::manpower::KIND.key {
+        crate::manpower::decided(call, tx, &subject, yes)?;
+    }
     Ok(format!("{id} {state}"))
 }
 
-fn open(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<(String, Value), Fail> {
+fn open(who: &Who, tx: &mut dyn Tx, id: &str) -> Result<(String, Value, String), Fail> {
     match tx.run(OPEN, &[org(who), text(id)])?.first().map(Vec::as_slice) {
-        Some([_, _, Value::Text(asker)]) if *asker == who.person.0 => {
+        Some([_, _, Value::Text(asker), _]) if *asker == who.person.0 => {
             Err(Fail::Invalid("you asked for it, so someone else decides it".to_owned()))
         }
-        Some([Value::Text(kind), on, _]) => Ok((kind.clone(), on.clone())),
+        Some([Value::Text(kind), on, _, Value::Text(subject)]) => Ok((kind.clone(), on.clone(), subject.clone())),
         None => Err(Fail::NotFound),
         Some(_) => Err(Fail::Store(
-            "a pending approval row is its kind, project and requester".to_owned(),
+            "a pending approval row is its kind, project, requester and subject".to_owned(),
         )),
     }
 }
 
 fn reset(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
     let id = call.body.trim();
-    if tx.run(RESET_SQL, &[org(call.who), text(id)])?.is_empty() {
-        return Err(Fail::Invalid(format!("{id} is not approved")));
+    if tx
+        .run(RESET_SQL, &[org(call.who), text(id), text(crate::manpower::KIND.key)])?
+        .is_empty()
+    {
+        return Err(Fail::Invalid(format!(
+            "{id} is not approved, or is a manpower request's"
+        )));
     }
     Ok(id.to_owned())
 }
@@ -193,7 +222,7 @@ pub(crate) fn needs(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Right, Fa
 }
 
 fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
-    if let Some(kind) = call.approvals.iter().find(|kind| kind.key == key) {
+    if let Some(kind) = kinds(call).find(|kind| kind.key == key) {
         return Ok(Rule {
             needs: kind.needs,
             signature: kind.signature,
@@ -209,6 +238,19 @@ fn rule(call: &Call, tx: &mut dyn Tx, key: &str) -> Result<Rule, Fail> {
             "an approval kind row is its signature and right".to_owned(),
         )),
     }
+}
+
+fn kinds<'a>(call: &'a Call) -> impl Iterator<Item = &'a Approval> {
+    call.approvals.iter().chain([&crate::manpower::KIND])
+}
+
+fn core_kind(key: &str) -> Result<(), Fail> {
+    if key == crate::manpower::KIND.key {
+        return Err(Fail::Invalid(format!(
+            "{key} is asked for and closed by its own request"
+        )));
+    }
+    Ok(())
 }
 
 fn declared(call: &Call, key: &str) -> Result<Right, Fail> {

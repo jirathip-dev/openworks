@@ -6,15 +6,18 @@
     reason = "a failing test panics"
 )]
 
+mod signed;
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use openworks::{Caller, Files, Host, Openworks, Request, Via};
-use openworks_core::{Change, Fail, Hook, Id, Pack, Role, Tx, Value};
+use openworks::{Host, Openworks, Request};
+use openworks_core::{Change, Fail, Hook, Id, Pack, Role, Value};
 use openworks_server::Store;
+use signed::Signed;
 
 const SEED: [&str; 8] = [
     "insert into works.orgs (org_id, name, created_at) values ($1, 'Works', 0)",
@@ -31,42 +34,6 @@ const OWNER: &str = "owner@o.test";
 const MANAGER: &str = "manager@o.test";
 const MEMBER: &str = "member@o.test";
 const ADA: &str = "ada@o.test";
-
-struct Signed<'a> {
-    store: &'a Store,
-    org: Id,
-}
-
-impl Host for &Signed<'_> {
-    fn who(&self, credential: &str) -> Option<Caller> {
-        Some(Caller {
-            person: Id(format!("person:{credential}")),
-            email: credential.to_owned(),
-            org: self.org.clone(),
-            via: Via::Person,
-        })
-    }
-
-    fn transact(&self, work: &mut dyn FnMut(&mut dyn Tx) -> Result<(), Fail>) -> Result<(), Fail> {
-        (&self.store).transact(work)
-    }
-
-    fn id(&self) -> Id {
-        (&self.store).id()
-    }
-
-    fn now(&self) -> i64 {
-        (&self.store).now()
-    }
-
-    fn files(&self) -> &dyn Files {
-        (&self.store).files()
-    }
-
-    fn name(&self, key: &str) -> Option<String> {
-        (&self.store).name(key)
-    }
-}
 
 #[derive(Clone, Default)]
 struct Seen(Rc<RefCell<Vec<Change>>>);

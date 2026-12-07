@@ -41,6 +41,11 @@
               "icon": "✎"
             },
             {
+              "label": "Manpower requests",
+              "href": "#requests",
+              "icon": "⊕"
+            },
+            {
               "label": "Approvals",
               "href": "#approvals",
               "icon": "✓",
@@ -83,6 +88,10 @@
         {
           "value": "orders",
           "label": "Orders"
+        },
+        {
+          "value": "requests",
+          "label": "Requests"
         }
       ],
       "selected": [
