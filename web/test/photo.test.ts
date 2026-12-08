@@ -95,40 +95,43 @@ test("a photo opens the shared markup screen: tools on the photo, every mark wit
   if (media?.type !== "media") return;
   assert.deepEqual(media.tools, ["arrow", "ellipse", "text"]);
   assert.deepEqual([media.draw, media.move, media.remove].map((g) => g?.name), ["draw", "move", "remove"]);
-  assert.equal(media.caption, "column-c3.jpg · 4 marks by 2 people · the photo itself is never changed");
+  assert.equal(media.caption, "column-c3.jpg · 4 marks");
   assert.deepEqual(media.marks, [
     { id: "b1", kind: "ellipse", at: [0.38, 0.25], to: [0.54, 0.74], tone: "info", fixed: true, group: "Ben Okafor" },
     { id: "b2", kind: "text", at: [0.06, 0.11], text: "crack ~40 mm wide (Ben)", tone: "info", fixed: true, group: "Ben Okafor" },
     { id: "a1", kind: "arrow", at: [0.9, 0.62], to: [0.785, 0.42], tone: "accent" },
     { id: "a2", kind: "text", at: [0.5, 0.8], text: "valve V-12 weeping (Ana)", tone: "accent" },
   ]);
-  assert.deepEqual(find(blocks, "undo"), { type: "button", id: "undo", label: "↶ Undo my last mark", action: "undo-mark", style: "plain" });
-  assert.deepEqual(find(blocks, "saved"), { type: "toast", id: "saved", title: "Note saved. Everyone who can see this photo sees it with your name.", tone: "ok", undo: { action: "undo-mark", label: "Undo" } });
+  assert.deepEqual(find(blocks, "undo"), { type: "button", id: "undo", label: "↶ Undo", action: "undo-mark", style: "plain" });
+  assert.deepEqual(find(blocks, "saved"), { type: "toast", id: "saved", title: "Note saved", tone: "ok", undo: { action: "undo-mark", label: "Undo" } });
   const rows = find(blocks, "mark-rows");
-  assert.deepEqual(rows?.type === "list" && rows.rows?.map((r) => [r.title, r.subtitle]), [
-    ["Circle · Ben Okafor", "Tue 1 Dec 10:51 · dashed, read only"],
-    ["Note · Ben Okafor", "Tue 1 Dec 10:52 · dashed, read only"],
-    ["Arrow · Ana Silva (you)", "Tue 1 Dec 14:05 · solid, yours to move or delete"],
-    ["Note · Ana Silva (you)", "Tue 1 Dec 14:06 · solid, yours to move or delete"],
+  assert.deepEqual(find(blocks, "marks")?.type === "section" && find(blocks, "marks")?.header, "Marks · 4");
+  assert.deepEqual(rows?.type === "list" && rows.rows, [
+    { type: "row", id: "m-b1", title: "Circle · Ben Okafor" },
+    { type: "row", id: "m-b2", title: "Note · Ben Okafor" },
+    { type: "row", id: "m-a1", title: "Arrow · Ana Silva" },
+    { type: "row", id: "m-a2", title: "Note · Ana Silva" },
   ]);
   assert.equal(find(blocks, "take-after")?.type, "button");
 });
 
-test("with nothing marked Undo is grey; a save that failed stays with Retry now", async () => {
+test("with nothing marked Undo is grey and no hint shows; a save that failed stays with Retry", async () => {
   const blocks = await screen(read({ ...photo, marks: [], undo: false, saved: null, unsaved: 1 }), "/reports/photo/f3");
   assert.equal(find(blocks, "undo")?.type === "button" && find(blocks, "undo")?.enabled, false);
-  assert.equal(find(blocks, "hint")?.type, "text");
-  assert.deepEqual(find(blocks, "unsaved"), { type: "toast", id: "unsaved", title: "Offline: 1 mark not saved yet. Kept on this phone.", tone: "bad", undo: { action: "retry-marks", label: "Retry now" } });
+  assert.equal(find(blocks, "hint"), undefined);
+  assert.equal(find(blocks, "photo-marks")?.type === "media" && find(blocks, "photo-marks")?.caption, "column-c3.jpg");
+  assert.deepEqual(find(blocks, "unsaved"), { type: "toast", id: "unsaved", title: "1 not saved", tone: "bad", undo: { action: "retry-marks", label: "Retry" } });
 });
 
 test("a signed inspection's photo has no tools, no Undo and every mark read only, its author's too", async () => {
-  const blocks = await screen(read({ ...photo, signed: "Signed by Grace Lim on Thu 3 Dec." }), "/reports/photo/f3");
+  const blocks = await screen(read({ ...photo, signed: "✓ Signed · Grace Lim · Thu 3 Dec" }), "/reports/photo/f3");
   const media = find(blocks, "photo-marks");
   assert.equal(media?.type === "media" && (media.tools ?? media.draw ?? media.move ?? media.remove), undefined);
   assert.equal(media?.type === "media" && media.marks?.every((m) => m.fixed), true);
   assert.equal(find(blocks, "undo"), undefined);
   assert.equal(find(blocks, "take-after"), undefined);
-  assert.equal(find(blocks, "signed")?.type, "toast");
+  assert.deepEqual(find(blocks, "signed"), { type: "toast", id: "signed", title: "✓ Signed · Grace Lim · Thu 3 Dec", tone: "mute" });
+  assert.equal(find(blocks, "marks")?.type === "section" && find(blocks, "marks")?.footer, undefined);
 });
 
 test("Take after photo opens the camera with the before over the live picture and the picker beside it", async () => {
@@ -146,7 +149,7 @@ test("deleting your note asks first; an arrow goes to the host at once", async (
   const note = await openworks(o).act({ action: "photo-mark", screen: "photo", values: { name: "remove", mark: "a2" } }, "/reports/photo/f3");
   assert.deepEqual(note, { open: "/reports/photo/f3?which=note-a2" });
   const asked = find(await screen(o, "/reports/photo/f3?which=note-a2"), "delete-note");
-  assert.equal(asked?.type === "card" && asked.title, "Delete this note?");
+  assert.deepEqual(asked?.type === "card" && [asked.title, asked.subtitle, asked.buttons?.map((b) => b.label)], ["Delete this note?", "“valve V-12 weeping”", ["Delete", "Keep"]]);
   await openworks(o).act({ action: "photo-mark", screen: "photo", values: { name: "remove", mark: "a1" } }, "/reports/photo/f3");
   await openworks(o).act({ action: "photo-mark", screen: "photo", values: { name: "remove", mark: "a2", sure: true } }, "/reports/photo/f3");
   assert.deepEqual(acts, ["a1", "a2"]);
@@ -159,6 +162,7 @@ test("an after shows before and after side by side, each opening its own photo",
   assert.deepEqual(images?.type === "images" && images.items.map((i) => [i.caption, i.src]), [["Before", photo.src], ["After", after.src]]);
   assert.deepEqual(find(blocks, "pair-after"), { type: "row", id: "pair-after", title: "After", subtitle: "Wed 2 Dec 09:18 · Ana Silva", badge: { text: "✎ 2", tone: "accent" }, tap: { open: "/reports/photo/f9" }, accessory: "chevron" });
   assert.equal(find(blocks, "take-after")?.type === "button" && find(blocks, "take-after")?.label, "📷 Retake after photo");
+  assert.equal(find(blocks, "pair")?.type === "section" && find(blocks, "pair")?.footer, undefined);
 });
 
 test("the daily report's photos show each one's mark count and open it", async () => {

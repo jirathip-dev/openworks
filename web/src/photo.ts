@@ -63,13 +63,7 @@ const tools: Kind[] = ["arrow", "ellipse", "text"];
 
 const editing = { tools, draw: gesture("draw"), move: gesture("move"), stretch: gesture("move"), remove: gesture("remove") };
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-const caption = (p: Photo) => {
-  if (!p.marks.length) return `${p.name} · no marks yet`;
-  const people = new Set(p.marks.map((m) => m.author)).size;
-  return `${p.name} · ${plural(p.marks.length, "mark")} by ${people === 1 ? "1 person" : `${people} people`} · the photo itself is never changed`;
-};
+const caption = (p: Photo) => (p.marks.length ? `${p.name} · ${p.marks.length} mark${p.marks.length === 1 ? "" : "s"}` : p.name);
 
 const media = (p: Photo): Block => ({
   type: "media",
@@ -84,34 +78,26 @@ const media = (p: Photo): Block => ({
 });
 
 const state = (p: Photo): Block[] => {
-  if (p.signed) return [{ type: "toast", id: "signed", title: `${p.signed} Marks are read only: no tools, nothing to add or delete.`, tone: "mute" }];
-  if (p.unsaved) return [{ type: "toast", id: "unsaved", title: `Offline: ${plural(p.unsaved, "mark")} not saved yet. Kept on this phone.`, tone: "bad", undo: { action: "retry-marks", label: "Retry now" } }];
-  if (p.saving) return [{ type: "toast", id: "saving", title: `Saving ${words[p.saving].toLowerCase()}…`, tone: "working" }];
-  if (p.saved) return [{ type: "toast", id: "saved", title: `${words[p.saved]} saved. Everyone who can see this photo sees it with your name.`, tone: "ok", undo: { action: "undo-mark", label: "Undo" } }];
+  if (p.signed) return [{ type: "toast", id: "signed", title: p.signed, tone: "mute" }];
+  if (p.unsaved) return [{ type: "toast", id: "unsaved", title: `${p.unsaved} not saved`, tone: "bad", undo: { action: "retry-marks", label: "Retry" } }];
+  if (p.saving) return [{ type: "toast", id: "saving", title: "Saving…", tone: "working" }];
+  if (p.saved) return [{ type: "toast", id: "saved", title: `${words[p.saved]} saved`, tone: "ok", undo: { action: "undo-mark", label: "Undo" } }];
   return [];
 };
 
 const edits = (p: Photo): Block[] => {
   if (p.signed) return [];
-  const hint: Block[] = p.marks.length ? [] : [{ type: "text", id: "hint", markdown: "Pick Arrow, Circle or Note, then drag on the photo." }];
-  return [...hint, { type: "button", id: "undo", label: "↶ Undo my last mark", action: "undo-mark", style: "plain", ...(p.undo ? {} : { enabled: false }) }];
+  return [{ type: "button", id: "undo", label: "↶ Undo", action: "undo-mark", style: "plain", ...(p.undo ? {} : { enabled: false }) }];
 };
 
-const row = (p: Photo, tone: (m: Mark) => Tone) => (m: Mark): Block => ({
-  type: "row",
-  id: `m-${m.id}`,
-  title: `${words[m.kind]} · ${m.yours ? `${m.author} (you)` : m.author}`,
-  subtitle: `${when(m.made)} · ${m.yours && !p.signed ? "solid, yours to move or delete" : "dashed, read only"}`,
-  badge: { text: first(m.author), tone: tone(m) },
-});
+const row = (m: Mark): Block => ({ type: "row", id: `m-${m.id}`, title: `${words[m.kind]} · ${m.author}` });
 
 const list = (p: Photo): Block => ({
   type: "section",
   id: "marks",
-  header: `Marks on this photo (${p.marks.length})`,
-  footer: p.signed ? "On a signed inspection every mark is read only, your own too." : "Each mark saves the moment you draw it: there is no Done and nothing to lose by going back.",
+  header: `Marks · ${p.marks.length}`,
   side: true,
-  blocks: [{ type: "list", id: "mark-rows", rows: p.marks.map(row(p, colours(p.marks))) }],
+  blocks: [{ type: "list", id: "mark-rows", rows: p.marks.map(row) }],
 });
 
 const base = (at: At) => `/${at.at}/photo/${at.rest[1] ?? ""}`;
@@ -140,7 +126,6 @@ const pair = (p: Photo, at: At): Block => {
     type: "section",
     id: "pair",
     header: "Before and after",
-    footer: after ? "Side by side, each with its own marks. Tap one to open it." : "No after photo yet. The camera shows this photo faintly over the live picture so you can line them up.",
     side: true,
     blocks: [...pictures, ...take],
   };
@@ -154,11 +139,11 @@ const confirm = (p: Photo, at: At): Block[] => {
       type: "card",
       id: "delete-note",
       title: "Delete this note?",
-      subtitle: `“${note.text ?? ""}” goes for everyone who sees this photo.`,
+      subtitle: `“${note.text ?? ""}”`,
       tone: "bad",
       buttons: [
-        { type: "button", id: "delete-note-yes", label: "Delete note", action: "photo-mark", values: { name: "remove", mark: note.id, sure: true }, style: "destructive" },
-        { type: "button", id: "delete-note-no", label: "Keep it", tap: { open: base(at) }, style: "plain" },
+        { type: "button", id: "delete-note-yes", label: "Delete", action: "photo-mark", values: { name: "remove", mark: note.id, sure: true }, style: "destructive" },
+        { type: "button", id: "delete-note-no", label: "Keep", tap: { open: base(at) }, style: "plain" },
       ],
     },
   ];
