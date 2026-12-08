@@ -7,3 +7,4 @@
 - don't draw UI outside Blocks: design with what Blocks has; only a real Blocks bug is a blocks issue (enforced by: gatekeeper core/arch web bans)
 - don't add a dependency without its reason in .gatekeeper/deps.toml (enforced by: gatekeeper core/deps)
 - don't stress the shared host from a lane: no `yes`, `stress` or busy loops, no N parallel copies (enforced by: hook HOST_STRESS)
+- don't put a sentence on screen that explains a rule of the system; use short chips, counts and tables, the behaviour goes in the design README (.drover/design.md) (enforced by: none)
