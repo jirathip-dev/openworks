@@ -91,8 +91,8 @@ pub const CLEAR_ISSUES: &str = "delete from works.report_issues where org_id = $
 /// Adds an issue a report raised, by line.
 pub const ADD_ISSUE: &str = "insert into works.report_issues (org_id, report_id, line, body) values ($1, $2, $3, $4)";
 
-/// Counts the issues raised by a job's reports not deleted on the days from `$3` to `$4`.
-pub const RAISED: &str = "select cast(count(*) as bigint) from works.daily_reports r join works.report_issues i on i.org_id = r.org_id and i.report_id = r.report_id where r.org_id = $1 and r.job_id = $2 and r.day between $3 and $4 and r.deleted_at is null";
+/// Counts the issues raised by a job's reports not deleted on the days from `$3` to `$4`, and its open issues.
+pub const RAISED: &str = "select cast((select count(*) from works.daily_reports r join works.report_issues i on i.org_id = r.org_id and i.report_id = r.report_id where r.org_id = $1 and r.job_id = $2 and r.day between $3 and $4 and r.deleted_at is null) + (select count(*) from works.job_issues o where o.org_id = $1 and o.job_id = $2 and o.done_at is null) as bigint)";
 
 /// Lists a report's photos: file, task, name and size.
 pub const PHOTOS: &str = "select p.attachment_id, p.task_id, a.name, a.size from works.report_photos p join works.attachments a on a.org_id = p.org_id and a.attachment_id = p.attachment_id where p.org_id = $1 and p.report_id = $2 order by a.at, p.attachment_id";

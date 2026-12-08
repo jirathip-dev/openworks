@@ -1,0 +1,40 @@
+create table if not exists works.job_issues (
+    org_id text not null references works.orgs (org_id),
+    issue_id text not null,
+    job_id text not null,
+    body text not null check (body <> ''),
+    raised_by text not null,
+    raised_at bigint not null,
+    request_id text,
+    report_id text,
+    done_by text,
+    done_at bigint,
+    done_report_id text,
+    primary key (org_id, issue_id),
+    check ((request_id is null) <> (report_id is null)),
+    check ((done_by is null) = (done_at is null)),
+    check (done_report_id is null or done_at is not null),
+    foreign key (org_id, job_id) references works.jobs (org_id, job_id),
+    foreign key (org_id, request_id) references works.manpower_requests (org_id, request_id),
+    foreign key (org_id, report_id) references works.daily_reports (org_id, report_id),
+    foreign key (org_id, done_report_id) references works.daily_reports (org_id, report_id)
+);
+
+create table if not exists works.report_crew (
+    org_id text not null references works.orgs (org_id),
+    row_id text not null,
+    report_id text not null,
+    sort bigint not null check (sort > 0),
+    position text not null check (position <> ''),
+    hours bigint not null check (hours between 0 and 2400),
+    present bigint not null check (present in (0, 1)),
+    worker_id text,
+    line_id text,
+    primary key (org_id, row_id),
+    unique (org_id, report_id, sort),
+    unique (org_id, report_id, worker_id),
+    check (present = 1 or hours = 0),
+    foreign key (org_id, report_id) references works.daily_reports (org_id, report_id),
+    foreign key (org_id, worker_id) references works.workers (org_id, worker_id),
+    foreign key (org_id, line_id) references works.manpower_request_lines (org_id, line_id)
+)

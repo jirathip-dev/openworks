@@ -25,8 +25,8 @@ pub const REOPEN: &str = "update works.approvals set state = 'pending', proposed
 /// Resets an approved approval to none unless it is of the kind bound last; returns its id when it was approved.
 pub const RESET: &str = "update works.approvals set state = 'reset' where org_id = $1 and approval_id = $2 and state = 'approved' and kind_key <> $3 returning approval_id";
 
-/// Lists the pending approvals, oldest first, with any assistant's proposal; with a person, only those on their projects.
-pub const PENDING: &str = "select approval_id, kind_key, subject, asked_by, asked_note, proposed, proposed_note from works.approvals where org_id = $1 and state = 'pending' and ($2::text is null or project_id in (select m.project_id from works.project_members m where m.org_id = $1 and m.person_id = $2)) order by asked_at, approval_id";
+/// Lists the pending approvals, oldest first, with any assistant's proposal and a manpower request's open issues; with a person, only those on their projects.
+pub const PENDING: &str = "select a.approval_id, a.kind_key, a.subject, a.asked_by, a.asked_note, a.proposed, a.proposed_note, (select case count(*) when 0 then '' when 1 then '1 open issue: ' else count(*) || ' open issues: ' end || coalesce(string_agg(i.body, '; ' order by i.raised_at, i.issue_id), '') from works.job_issues i where i.org_id = a.org_id and a.kind_key = 'manpower_request' and i.request_id = a.subject and i.done_at is null) from works.approvals a where org_id = $1 and state = 'pending' and ($2::text is null or project_id in (select m.project_id from works.project_members m where m.org_id = $1 and m.person_id = $2)) order by asked_at, approval_id";
 
 /// Lists the latest decided approvals, newest first; with a person, only those on their projects.
 pub const RECENT: &str = "select approval_id, kind_key, subject, state, decided_by, decided_note, signature from works.approvals where org_id = $1 and decided_at is not null and ($2::text is null or project_id in (select m.project_id from works.project_members m where m.org_id = $1 and m.person_id = $2)) order by decided_at desc, approval_id limit 50";

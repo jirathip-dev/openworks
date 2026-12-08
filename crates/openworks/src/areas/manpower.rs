@@ -5,10 +5,10 @@ use openworks_core::{
     Value, Who, Word,
 };
 use openworks_db::manpower::{
-    ADD, ADD_DAY, ADD_LINE, CLEAR_DAYS, CLEAR_LINES, DAYS, DISCARD as DISCARD_SQL, GET as GET_SQL, LINES as LINES_SQL,
-    LINK, LIST as LIST_SQL, MOVE, SAVE as SAVE_SQL,
+    ADD, ADD_DAY, ADD_LINE, CLEAR_DAYS, CLEAR_LINES, DAYS, DISCARD as DISCARD_SQL, GET as GET_SQL, LAST, LINE,
+    LINES as LINES_SQL, LINK, LIST as LIST_SQL, MOVE, NAME, SAVE as SAVE_SQL,
 };
-use openworks_db::{approvals, jobs, workers};
+use openworks_db::{approvals, issues, jobs, workers};
 
 use crate::clients::{changed, org};
 use crate::jobs::{date, job};
@@ -85,11 +85,37 @@ pub const WITHDRAW: Declaration = openworks_core::write!(
     withdraw,
 );
 
-/// Deletes the draft manpower request with the body's id with its days and lines; answers its id.
+/// Adds unnamed lines of one head each to the manpower request from a body of its id, then tab-separated `count`, `title` and `hours` (hundredths of an hour); a submitted or declined request is asked for again; answers the new lines' ids, one a line.
+pub const ADD_LINES: Declaration = openworks_core::create!(
+    "add-lines",
+    needs: Write,
+    queries: [GET_SQL, jobs::GET, LAST, ADD_LINE, MOVE, approvals::CLOSE, approvals::REQUEST],
+    add_lines,
+);
+
+/// Names the worker of a request line of one head from a body of tab-separated `line_id` and `worker_id`, keeping its position and hours; a submitted or declined request is asked for again; answers the line's id.
+pub const NAME_LINE: Declaration = openworks_core::write!(
+    "name-line",
+    needs: Write,
+    queries: [
+        LINE,
+        GET_SQL,
+        jobs::GET,
+        workers::GET,
+        LINES_SQL,
+        NAME,
+        MOVE,
+        approvals::CLOSE,
+        approvals::REQUEST,
+    ],
+    name_line,
+);
+
+/// Deletes the draft manpower request with the body's id with its days, lines and issues; answers its id.
 pub const DISCARD: Declaration = openworks_core::write!(
     "discard",
     needs: Write,
-    queries: [GET_SQL, jobs::GET, CLEAR_LINES, CLEAR_DAYS, DISCARD_SQL],
+    queries: [GET_SQL, jobs::GET, issues::CLEAR_REQUEST, CLEAR_LINES, CLEAR_DAYS, DISCARD_SQL],
     discard,
 )
 .by_hand();
@@ -259,9 +285,103 @@ fn discard(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
             from.name()
         )));
     }
+    tx.run(issues::CLEAR_REQUEST, &[org(who), text(id)])?;
     tx.run(CLEAR_LINES, &[org(who), text(id)])?;
     tx.run(CLEAR_DAYS, &[org(who), text(id)])?;
     changed(tx.run(DISCARD_SQL, &[org(who), text(id)])?)
+}
+
+fn add_lines(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let (id, line) = call.body.split_once('\n').unwrap_or((call.body, ""));
+    let id = id.trim();
+    let (count, title, hours) = bulk(line)?;
+    edited(call, tx, id)?;
+    let last = match tx.run(LAST, &[org(who), text(id)])?.first().and_then(|row| row.first()) {
+        Some(Value::Int(last)) => *last,
+        _ => return Err(Fail::Store("a request's last place is a number".to_owned())),
+    };
+    let mut added = Vec::new();
+    for sort in (last + 1..).take(count) {
+        let line_id = (call.fresh)().0;
+        let params = [
+            org(who),
+            text(&line_id),
+            text(id),
+            Value::Int(sort),
+            text(title),
+            Value::Int(1),
+            Value::Int(hours),
+            Value::Null,
+        ];
+        tx.run(ADD_LINE, &params)?;
+        added.push(line_id);
+    }
+    Ok(added.join("\n"))
+}
+
+pub(crate) fn bulk(line: &str) -> Result<(usize, &str, i64), Fail> {
+    let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
+    let [many, title, hours] = fields[..] else {
+        return Err(Fail::Invalid(format!(
+            "a bulk add is a count, a position and hours: {line}"
+        )));
+    };
+    let many = count("count", many)?;
+    if !(1..=MOST_HEADS).contains(&many) || title.is_empty() {
+        return Err(Fail::Invalid(format!(
+            "a bulk add is 1 to {MOST_HEADS} of a position: {line}"
+        )));
+    }
+    let hours = count("hours", hours)?;
+    if !(1..=MOST_HOURS).contains(&hours) {
+        return Err(Fail::Invalid(format!("hours are above 0 and at most 24: {line}")));
+    }
+    let many = usize::try_from(many).map_err(|_| Fail::Invalid(format!("too many: {line}")))?;
+    Ok((many, title, hours))
+}
+
+fn name_line(call: &Call, tx: &mut dyn Tx) -> Result<String, Fail> {
+    let who = call.who;
+    let fields: Vec<&str> = call.body.split('\t').map(str::trim).collect();
+    let [line_id, worker] = fields[..] else {
+        return Err(Fail::Invalid("naming a line is its id, then a worker".to_owned()));
+    };
+    let line = first(tx.run(LINE, &[org(who), text(line_id)])?)?;
+    let id = plain(line.get(1));
+    if line.get(3) != Some(&Value::Int(1)) {
+        return Err(Fail::Invalid(format!("line {line_id} asks for more than one person")));
+    }
+    active(who, tx, worker)?;
+    if tx
+        .run(LINES_SQL, &[org(who), text(&id)])?
+        .iter()
+        .any(|other| plain(other.first()) != line_id && plain(other.get(4)) == worker)
+    {
+        return Err(Fail::Invalid(format!("worker {worker} is named twice")));
+    }
+    edited(call, tx, &id)?;
+    changed(tx.run(NAME, &[org(who), text(line_id), text(worker)])?)
+}
+
+fn edited(call: &Call, tx: &mut dyn Tx, id: &str) -> Result<(), Fail> {
+    let row = request(call.who, tx, id, Word::Write)?;
+    let job = open_job(call.who, tx, &plain(row.get(JOB)))?;
+    let from = status(&row)?;
+    let to = after(id, from, RequestStep::Edit)?;
+    changed(tx.run(MOVE, &[org(call.who), text(id), text(to.name()), text(from.name())])?)?;
+    if to == RequestStatus::Submitted {
+        ask(call, tx, id, &job, &plain(row.get(3)))?;
+    }
+    Ok(())
+}
+
+fn active(who: &Who, tx: &mut dyn Tx, worker: &str) -> Result<(), Fail> {
+    let row = first(tx.run(workers::GET, &[org(who), text(worker)])?)?;
+    if row.get(6) == Some(&Value::Int(0)) {
+        return Err(Fail::Invalid(format!("worker {worker} is not active")));
+    }
+    Ok(())
 }
 
 pub(crate) fn decided(call: &Call, tx: &mut dyn Tx, id: &str, yes: bool) -> Result<(), Fail> {
@@ -331,7 +451,7 @@ fn moved(call: &Call, tx: &mut dyn Tx, id: &str, step: RequestStep) -> Result<Ro
     Ok(row)
 }
 
-fn request(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
+pub(crate) fn request(who: &Who, tx: &mut dyn Tx, id: &str, word: Word) -> Result<Row, Fail> {
     let row = first(tx.run(GET_SQL, &[org(who), text(id)])?)?;
     job(who, tx, &plain(row.get(JOB)), word)?;
     Ok(row)
@@ -388,10 +508,7 @@ fn parse(who: &Who, tx: &mut dyn Tx, line: &str) -> Result<Line, Fail> {
     let asked = if worker.is_empty() {
         Asked::Anyone(u8::try_from(heads).map_err(|_| Fail::Invalid(format!("too many heads: {line}")))?)
     } else if heads == 1 {
-        let row = first(tx.run(workers::GET, &[org(who), text(worker)])?)?;
-        if row.get(6) == Some(&Value::Int(0)) {
-            return Err(Fail::Invalid(format!("worker {worker} is not active")));
-        }
+        active(who, tx, worker)?;
         Asked::Worker(Id(worker.to_owned()))
     } else {
         return Err(Fail::Invalid(format!(
@@ -424,5 +541,7 @@ pub(crate) fn mount() -> Mount {
         .operation(&SAVE, Reach::Org)
         .operation(&SUBMIT, Reach::Org)
         .operation(&WITHDRAW, Reach::Org)
+        .operation(&ADD_LINES, Reach::Org)
+        .operation(&NAME_LINE, Reach::Org)
         .operation(&DISCARD, Reach::Org)
 }

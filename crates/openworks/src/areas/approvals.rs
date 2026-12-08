@@ -48,7 +48,7 @@ pub const DECIDE: Declaration = openworks_core::write!(
 /// Resets the approved approval with the body's id to none, so its subject may be asked for again.
 pub const RESET: Declaration = openworks_core::write!("reset", needs: Settings, queries: [RESET_SQL], reset);
 
-/// Lists the pending approvals, a `id kind subject asked_by note proposed proposed_note` line each, tab-separated.
+/// Lists the pending approvals, a `id kind subject asked_by note proposed proposed_note issues` line each, `issues` a manpower request's open ones, tab-separated.
 pub const PENDING: Declaration = openworks_core::read!("pending", needs: Read, queries: [PENDING_SQL], pending);
 
 /// Lists the latest decisions, a `id kind subject state decided_by note signature` line each, tab-separated.

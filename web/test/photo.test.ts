@@ -166,7 +166,7 @@ test("an after shows before and after side by side, each opening its own photo",
 });
 
 test("the daily report's photos show each one's mark count and open it", async () => {
-  const report: DailyReport = { jobs: [], job: null, day: "2026-12-01", condition: null, crew: [], people: [], photos: [{ id: "f1", name: "north-wall.jpg", src: "x", marks: 0 }, { id: "f3", name: "column-c3.jpg", src: "y", marks: 4, after: true }], done: "", issues: "", safe: false, earlier: [] };
+  const report: DailyReport = { jobs: [], job: null, day: "2026-12-01", condition: null, positions: [], people: [], rows: [], planned: 0, photos: [{ id: "f1", name: "north-wall.jpg", src: "x", marks: 0 }, { id: "f3", name: "column-c3.jpg", src: "y", marks: 4, after: true }], done: "", issues: [], safe: false, earlier: [] };
   const rows = find(await screen({ read: { reports: () => report } }, "/reports"), "report-photo-marks");
   assert.deepEqual(rows?.type === "list" && rows.rows, [
     { type: "row", id: "photo-f1", title: "Photo 1", subtitle: "north-wall.jpg", tap: { open: "/reports/photo/f1" }, accessory: "chevron" },

@@ -36,3 +36,13 @@ pub const LINK: &str = "insert into works.manpower_request_seats (org_id, seat_i
 
 /// Deletes a draft request; returns its id.
 pub const DISCARD: &str = "delete from works.manpower_requests where org_id = $1 and request_id = $2 and status = 'draft' returning request_id";
+
+/// Reads one request line: id, request, title, heads, hours and worker.
+pub const LINE: &str = "select line_id, request_id, title, heads, hours, worker_id from works.manpower_request_lines where org_id = $1 and line_id = $2";
+
+/// Reads the last place of a request's lines, 0 with none.
+pub const LAST: &str =
+    "select coalesce(max(sort), 0)::bigint from works.manpower_request_lines where org_id = $1 and request_id = $2";
+
+/// Names the worker of a line asking for one head, keeping its title and hours; returns its id.
+pub const NAME: &str = "update works.manpower_request_lines set worker_id = $3 where org_id = $1 and line_id = $2 and heads = 1 returning line_id";

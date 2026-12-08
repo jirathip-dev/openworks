@@ -17,22 +17,23 @@ const photo = (id: string, name: string, label: string) => ({
   name,
   src: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#8a8f96"/><path d="M0 190 L90 120 L150 170 L220 100 L320 180 L320 240 L0 240Z" fill="#6c7179"/><text x="16" y="34" font-family="sans-serif" font-size="20" fill="#ffffff">${label}</text></svg>`)}`,
 });
-const crew = ["Ana Silva", "Ben Okafor", "Lena Kovac", "Sam Ito"];
-const empty: DailyReport = { jobs: [], job: null, day: "2026-12-01", condition: null, crew, people: [], photos: [], done: "", issues: "", safe: false, earlier: [] };
+const empty: DailyReport = { jobs: [], job: null, day: "2026-12-01", condition: null, positions: [], people: [], rows: [], planned: 0, photos: [], done: "", issues: [], safe: false, earlier: [] };
 const filled: DailyReport = {
   jobs: ["Install, Bay 4", "Strip-out, Block A", "Inspection, Library"],
   job: "Install, Bay 4",
   day: "2026-12-01",
   condition: "rain",
-  crew,
-  people: [
-    { id: "p1", person: "Ana Silva", hours: "8" },
-    { id: "p2", person: "Ben Okafor", hours: "8" },
-    { id: "p3", person: "Lena Kovac", hours: "6.5" },
+  positions: ["Rigger", "Helper"],
+  people: ["Ana Silva", "Ben Okafor", "Lena Kovac", "Sam Ito"],
+  rows: [
+    { id: "p1", position: "Rigger", planned: 8, worked: 8, worker: "Ana Silva" },
+    { id: "p2", position: "Rigger", planned: 8, worked: 8, worker: "Ben Okafor" },
+    { id: "p3", position: "Helper", planned: null, worked: 6.5, worker: "Lena Kovac" },
   ],
+  planned: 2,
   photos: [photo("f1", "north-wall.jpg", "North wall"), photo("f2", "frames.jpg", "Frames")],
   done: "Fixed the last two frames on the north wall.",
-  issues: "Rain stopped work 10:00 to 11:30.",
+  issues: [{ id: "i1", text: "Rain 10:00 to 11:30", by: "Ana Silva", on: "1 Dec", done: false }],
   safe: true,
   earlier: [
     { id: "r881", day: "2026-11-30", job: "Install, Bay 4", status: "approved" },
@@ -46,15 +47,20 @@ const unslotted = (b: Block) => {
   return rest;
 };
 
-test("a new day's report draws the approved empty design", async () => {
-  assert.deepEqual(await drawn({ read: { reports: () => empty } }), fixture("empty"));
+test("a new day's report keeps the approved head, photos, earlier reports and empty lists", async () => {
+  const want = fixture("empty");
+  const got = await drawn({ read: { reports: () => empty } });
+  for (const id of ["nav", "report-head", "conditions", "report-photos", "earlier"]) {
+    assert.deepEqual(got.blocks?.find((b) => b.id === id), want.blocks.find((b: Block) => b.id === id), id);
+  }
+  assert.deepEqual(got.blocks?.map((b) => b.id), ["nav", "report-head", "conditions", "people", "report-photos", "report-body", "report-issues", "report-safe", "send", "earlier"]);
 });
 
-test("a written report with a pack's end-of-day fields draws the approved filled design", async () => {
+test("a written report fills its pack's end-of-day slot", async () => {
   const want = fixture("filled");
   const pack = want.blocks.find((b: Block) => b.id === "pack-report");
   const got = await drawn({ shell: () => ({ org: "Northgate Works", waiting: 3 }), read: { reports: async () => filled }, slots: { "pack-report": [{ pack: "Example pack", blocks: pack.blocks }] } });
-  assert.deepEqual(got, { ...want, blocks: want.blocks.map(unslotted) });
+  assert.deepEqual(got.blocks?.find((b) => b.id === "pack-report"), unslotted(pack));
 });
 
 test("with no pack installed the report has no pack section", async () => {

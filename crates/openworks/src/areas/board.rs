@@ -11,7 +11,7 @@ use crate::clients::{lines, org};
 use crate::jobs::{FIELDS, date, window};
 use crate::projects::{plain, reaching, record, text};
 
-/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs or overlapping reported hours, issues (with those its reports raised on those days) and whether they are ready.
+/// Reads the planner's board from the body's `from` and `to` day lines: the jobs not cancelled whose planned window meets those days, by start, as records of kind `jobs` that also carry their live tasks, filled and open seats, worker clashes with other jobs or overlapping reported hours, issues (with those its reports raised on those days and its open ones) and whether they are ready.
 pub const BOARD: Declaration = openworks_core::list!(
     "board",
     needs: Read,

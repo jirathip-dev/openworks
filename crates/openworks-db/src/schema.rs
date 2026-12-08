@@ -140,4 +140,9 @@ tables! {
     "manpower_request_seats": ["seat_id", "line_id"],
     "photo_marks": ["mark_id", "attachment_id", "person_id", "kind", "at_x", "at_y", "to_x", "to_y", "body", "made_at"],
     "photo_afters": ["before_id", "after_id", "person_id", "at"],
+    "job_issues": [
+        "issue_id", "job_id", "body", "raised_by", "raised_at", "request_id", "report_id", "done_by", "done_at",
+        "done_report_id"
+    ],
+    "report_crew": ["row_id", "report_id", "sort", "position", "hours", "present", "worker_id", "line_id"],
 }

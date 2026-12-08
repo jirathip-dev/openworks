@@ -1,35 +1,59 @@
 import type { Block } from "@jirathip-dev/blocks";
 import { filtered, one, type Entry } from "../screen.ts";
 import { chips, listed, type Page } from "../shell.ts";
-import type { Photo } from "./reports.ts";
-import { becomes, lineTable, quote, type Line, type Mark } from "./requests.ts";
+import { actualCells, actualColumns, type CrewRow, type Photo } from "./reports.ts";
+import { crewTable, grouped, issueBadge, openIssues, type Issue, type Line } from "./requests.ts";
 
 type Asked = { id: string; title: string; subtitle: string };
 
 export type Waiting =
-  | (Asked & { kind: "report"; people: number; hours: number; done: string; issues: string; photos: Photo[] })
+  | (Asked & { kind: "report"; rows: CrewRow[]; done: string; issues: Issue[]; photos: Photo[] })
   | (Asked & { kind: "order"; facts: [string, string][] })
-  | (Asked & { kind: "request"; lines: Line[]; days: number; by: string; note: string; mark?: Mark; refused?: string });
+  | (Asked & { kind: "request"; lines: Line[]; issues: Issue[]; refused?: string });
 
 export type Decided = { id: string; title: string; note: string; when: string; approved: boolean; kind?: "request" };
 
-export type Approvals = { waiting: Waiting[]; decided: Decided[] };
+export type Notice = { id: string; title: string; what: string; when: string; warn?: boolean };
+
+export type Approvals = { waiting: Waiting[]; decided: Decided[]; notices?: Notice[] };
 
 export const kinds = ["all", "reports", "orders", "requests"] as const;
 
 export type Kinds = (typeof kinds)[number];
 
+const line = (id: string, label: string, value: string): Block => ({ type: "text", id, markdown: `**${label}** · ${value}` });
+
 const report = (r: Extract<Waiting, { kind: "report" }>): Block[] => [
-  { type: "stat", id: `${r.id}-crew`, items: [{ label: "people", value: r.people }, { label: "hours", value: r.hours }] },
-  { type: "text", id: `${r.id}-done`, markdown: `**Work done**\n${r.done}` },
-  ...(r.issues ? [{ type: "text", id: `${r.id}-issues`, tone: "warn", markdown: `**Issues**\n${r.issues}` } as const] : []),
-  ...(r.photos.length ? [{ type: "images", id: `${r.id}-photos`, size: "small", items: r.photos.map((p) => ({ src: p.src, alt: p.name })) } as const] : []),
+  crewTable(r.id, r.rows, "position", actualCells, actualColumns, false, `${r.id}-crew`),
+  ...openIssues(r.id, r.issues),
+  ...(r.done ? [line(`${r.id}-done`, "Work done", r.done)] : []),
+  ...(r.photos.length ? [line(`${r.id}-photos`, "Photos", String(r.photos.length))] : []),
 ];
 
+const summary = (prefix: string, lines: Line[]): Block => ({
+  type: "table",
+  id: `${prefix}-crew`,
+  filter: false,
+  columns: [
+    { id: "position", label: "Position", kind: "text", sort: false, phone: "title" },
+    { id: "count", label: "Count", kind: "number", total: "sum", sort: false, phone: "value" },
+    { id: "hours", label: "Hours a day", kind: "number", total: "sum", sort: false, phone: "meta" },
+    { id: "named", label: "Named", kind: "text", sort: false, phone: "meta" },
+  ],
+  rows: grouped(lines, "position").map(([p, ls]) => ({
+    id: `${prefix}-${p.toLowerCase().replace(/\s+/g, "-")}`,
+    cells: {
+      position: p,
+      count: ls.reduce((n, l) => n + l.heads, 0),
+      hours: ls.reduce((n, l) => n + l.heads * l.hours, 0),
+      named: ls.flatMap((l) => (l.worker ? [l.worker] : [])).join(", ") || "–",
+    },
+  })),
+});
+
 const request = (r: Extract<Waiting, { kind: "request" }>): Block[] => [
-  lineTable(`${r.id}-lines`, r.lines, r.mark),
-  ...becomes(`${r.id}-becomes`, r.lines, r.days),
-  ...(r.note ? [quote(`${r.id}-note`, r.by, r.note)] : []),
+  summary(r.id, r.lines),
+  ...openIssues(r.id, r.issues),
   ...(r.refused ? [{ type: "text", id: `${r.id}-refused`, tone: "bad", markdown: `**Not approved, nothing changed.** ${r.refused}` } as const] : []),
 ];
 
@@ -50,6 +74,7 @@ const card = (w: Waiting): Block => ({
   kind: "ask",
   title: w.title,
   subtitle: w.subtitle,
+  ...(w.kind === "order" ? {} : issueBadge(w.issues)),
   blocks: blocks(w),
   buttons: [
     { type: "button", id: `${w.id}-ok`, label: "Approve", action: "approve", style: "primary" },
@@ -66,12 +91,23 @@ const decided = (d: Decided): Block => ({
   badge: d.approved ? { text: "approved", tone: "ok" } : { text: d.kind === "request" ? "declined" : "returned", tone: "warn" },
 });
 
+const notice = (n: Notice): Block => ({
+  type: "row",
+  id: n.id,
+  title: n.title,
+  subtitle: n.warn ? { text: n.what, tone: "warn" } : n.what,
+  value: n.when,
+  badge: { text: "you can decide it", tone: "info" },
+  accessory: "chevron",
+});
+
 export const approvals = (a: Approvals, at: Kinds): Page => {
   const cards = a.waiting.filter((w) => at === "all" || `${w.kind}s` === at).map(card);
   return {
     blocks: [
       chips(kinds, at),
       ...(cards.length ? cards : [{ type: "text", id: "none", markdown: "Nothing waits for your approval. Daily reports and job orders sent to you appear here." } as const]),
+      ...(a.notices?.length ? [listed("notices", "Notifications", a.notices.map(notice), "", true)] : []),
       listed("decided", "Decided", a.decided.map(decided), "Nothing decided yet.", true),
     ],
   };

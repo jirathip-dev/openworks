@@ -164,7 +164,12 @@ fn waiting(call: &Call, tx: &mut dyn Tx, due: &mut Dues) -> Result<(), Fail> {
             role != Role::Viewer && (role.holds(*needs) || granted.contains(&(person.clone(), needs.key().to_owned())));
         let reaches = role != Role::Member || !needs.scoped() || matches!(row.get(5), Some(Value::Int(on)) if *on > 0);
         if holds && reaches {
-            let what = format!("{kind} approval of {subject}");
+            let issues = plain(row.get(6));
+            let what = if issues.is_empty() {
+                format!("{kind} approval of {subject}")
+            } else {
+                format!("{kind} approval of {subject}: {issues}")
+            };
             due.insert(
                 (person, format!("approval:{id}")),
                 item(NotificationKind::Waiting, what, &format!("/approvals/{id}")),
