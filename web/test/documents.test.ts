@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block } from "@jirathip-dev/blocks";
+import type { Local } from "@jirathip-dev/blocks/shell";
 import { openworks } from "../src/index.ts";
 import type { OpenSeat, Requirements } from "../src/documents.ts";
 import type { Job, Opened, Plan } from "../src/screens/planner.ts";
@@ -42,9 +43,17 @@ const plan = (seats: Seat[]): Plan => ({
   open: { job, stage: "plan", equipment: [], reports: 0, planned: 0, hours: [], documents: { zone: "+07:00", seats } },
 });
 
+const sheets = (v: unknown): string[] => {
+  if (Array.isArray(v)) return v.flatMap(sheets);
+  return v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "sheet" && typeof x === "string" ? [x] : sheets(x))) : [];
+};
+
+const boxes = async (app: Local, b: Block): Promise<Block[]> => (await Promise.all([...new Set(sheets(b))].map(async (s) => { const box = await app.screen(s); return [box, ...(await boxes(app, box))]; }))).flat();
+
 const screen = async (p: Plan, path = "/planner/job/j1") => {
-  const b: Block = await openworks({ shell: () => ({ org: "Northgate Works", waiting: 0 }), read: { planner: () => p } }).screen(path);
-  return b.type === "screen" ? (b.blocks ?? []) : [];
+  const app = openworks({ shell: () => ({ org: "Northgate Works", waiting: 0 }), read: { planner: () => p } });
+  const b: Block = await app.screen(path);
+  return b.type === "screen" ? [...(b.blocks ?? []), ...(await boxes(app, b))] : [];
 };
 
 const drawn = (seats: Seat[]) => screen(plan(seats));
@@ -77,8 +86,8 @@ test("both chips open the popover: the required types first, then Other document
   assert.equal(find(blocks, "seats-note"), undefined);
   const rows = find(blocks, "seat-rows");
   assert.deepEqual(rows?.type === "list" && rows.rows, [
-    { type: "row", id: "s1", title: "Ana Silva", subtitle: "Lead", badge: { text: "✓ valid", tone: "ok" }, tap: { sheet: "documents-w1" }, accessory: "chevron" },
-    { type: "row", id: "s2", title: "Ben Okafor", subtitle: "Rigger", badge: { text: "✕ not valid", tone: "bad" }, tap: { sheet: "documents-w2" }, accessory: "chevron" },
+    { type: "row", id: "s1", title: "Ana Silva", subtitle: "Lead", badge: { text: "✓ valid", tone: "ok" }, tap: { sheet: "/planner/job/j1?box=documents-w1" }, accessory: "chevron" },
+    { type: "row", id: "s2", title: "Ben Okafor", subtitle: "Rigger", badge: { text: "✕ not valid", tone: "bad" }, tap: { sheet: "/planner/job/j1?box=documents-w2" }, accessory: "chevron" },
   ]);
   assert.deepEqual(ids(modal(blocks, "documents-w1").blocks), ["required-head", "need-first_aid", "other-head", "other-d14"]);
   const popover = modal(blocks, "documents-w2");
@@ -240,8 +249,8 @@ test("the picker is a checklist grouped by crew, one line a person, with no intr
     ["Crew A:", "w2", "Crew B:", "w5", "w6", "Crew C:", "w7", "No crew:", "w8"],
   );
   assert.deepEqual(find(m.blocks, "w5"), { id: "w5", cells: { name: "Marco Bianchi", docs: { text: "✓", tone: "ok" } } });
-  assert.deepEqual(find(m.blocks, "w6"), { id: "w6", cells: { name: "Priya Nair", docs: { text: "✓", tone: "ok" }, booked: { text: "booked", tone: "mute" } }, tap: { sheet: "why-s3-w6" } });
-  assert.deepEqual(find(m.blocks, "w2"), { id: "w2", cells: { name: "Ben Okafor", docs: { text: "✕", tone: "bad" } }, tap: { sheet: "why-s3-w2" } });
+  assert.deepEqual(find(m.blocks, "w6"), { id: "w6", cells: { name: "Priya Nair", docs: { text: "✓", tone: "ok" }, booked: { text: "booked", tone: "mute" } }, tap: { sheet: "/planner/job/j1?box=why-s3-w6" } });
+  assert.deepEqual(find(m.blocks, "w2"), { id: "w2", cells: { name: "Ben Okafor", docs: { text: "✕", tone: "bad" } }, tap: { sheet: "/planner/job/j1?box=why-s3-w2" } });
 });
 
 test("a ⚠, ✕ or booked row's reasons open on tap as short chips", async () => {
@@ -268,7 +277,7 @@ test("an open seat sits among the seats and opens its picker; with no one left t
   const blocks = await screen(plan([{ seat: "s1", title: "Lead", worker: "w1", name: "Ana Silva", chip: "valid", needed: [], other: [], write: false }, rigger([])]));
   const rows = find(blocks, "seat-rows");
   assert.deepEqual(rows?.type === "list" && rows.rows.map((r) => r.id), ["s1", "s3"]);
-  assert.deepEqual(find(blocks, "s3"), { type: "row", id: "s3", title: "Open seat", subtitle: "Rigger", value: "Assign", tap: { sheet: "assign-s3" }, accessory: "chevron" });
+  assert.deepEqual(find(blocks, "s3"), { type: "row", id: "s3", title: "Open seat", subtitle: "Rigger", value: "Assign", tap: { sheet: "/planner/job/j1?box=assign-s3" }, accessory: "chevron" });
   assert.equal(find(blocks, "seats-note"), undefined);
   const m = picker(blocks);
   assert.deepEqual(m.blocks, [{ type: "text", id: "no-one", markdown: "No one left to seat." }]);
@@ -278,7 +287,7 @@ test("an open seat sits among the seats and opens its picker; with no one left t
 test("open seats with one title share one picker, and its ticks seat each person in the next open seat through the host", async () => {
   const two = plan([rigger(people), { ...rigger(people), seat: "s5" }]);
   const blocks = await screen(two);
-  assert.deepEqual([find(blocks, "s3"), find(blocks, "s5")].map((r) => r?.type === "row" && r.tap), [{ sheet: "assign-s3" }, { sheet: "assign-s3" }]);
+  assert.deepEqual([find(blocks, "s3"), find(blocks, "s5")].map((r) => r?.type === "row" && r.tap), [{ sheet: "/planner/job/j1?box=assign-s3" }, { sheet: "/planner/job/j1?box=assign-s3" }]);
   assert.equal(find(blocks, "assign-s5"), undefined);
   const seen: unknown[] = [];
   const o = openworks({ read: { planner: () => two }, act: (a) => (seen.push([a.action, a.values]), { close: true }) });

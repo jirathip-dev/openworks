@@ -21,9 +21,10 @@ const drawn = async (required: Required) => {
     jobs: [job],
     open: { job, stage: "order", equipment: [], reports: 0, planned: 0, hours: [], required },
   };
-  const b: Block = await openworks({ read: { planner: () => plan } }).screen("/planner/job/j7");
+  const app = openworks({ read: { planner: () => plan } });
+  const b: Block = await app.screen("/planner/job/j7");
   if (b.type !== "screen") throw new Error(`planner drew a ${b.type}`);
-  return b;
+  return { ...b, blocks: [...(b.blocks ?? []), await app.screen("/planner/job/j7?box=required-box")] };
 };
 
 const find = (blocks: Block[] | null | undefined, id: string): Block | undefined => {
@@ -49,7 +50,7 @@ test("the job panel lists what every seat needs, each title's types on top, and 
     { type: "row", id: "req-Rigger", title: "Rigger", subtitle: "on top of every seat's", value: "Rigging" },
     { type: "row", id: "req-bare", title: "Lead, Labourer", value: "nothing more" },
   ]);
-  assert.deepEqual(find(screen.blocks, "required-edit"), { type: "button", id: "required-edit", label: "Set required documents", tap: { sheet: "required-box" } });
+  assert.deepEqual(find(screen.blocks, "required-edit"), { type: "button", id: "required-edit", label: "Set required documents", tap: { sheet: "/planner/job/j7?box=required-box" } });
 });
 
 test("the box ticks picked chips in their own case, leaves every seat's types out of a title's, and saves the job's whole set with require", async () => {
@@ -76,7 +77,7 @@ test("a job with nothing required says every seat reads valid and makes Set requ
   const section = find(screen.blocks, "required");
   assert.deepEqual(section?.type === "section" && section.blocks, [
     { type: "text", id: "required-none", markdown: "This job requires no documents, so every seat reads valid. Set some to have the crew's papers checked against the job's days." },
-    { type: "button", id: "required-edit", label: "Set required documents", tap: { sheet: "required-box" }, style: "primary" },
+    { type: "button", id: "required-edit", label: "Set required documents", tap: { sheet: "/planner/job/j7?box=required-box" }, style: "primary" },
   ]);
   const box = find(screen.blocks, "required-box");
   const bare = find(box?.type === "modal" ? box.blocks : [], "bare-titles");

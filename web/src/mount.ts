@@ -1,5 +1,6 @@
 import type { Action, Answer } from "@jirathip-dev/blocks";
 import { local, mount as draw, type Layout, type Local, type OnFile } from "@jirathip-dev/blocks/shell";
+import { address, boxed } from "./box.ts";
 import { camera } from "./camera.ts";
 import { photoAnswer, photoPage, type Photographed } from "./photo.ts";
 import type { At, Drawn, Entry } from "./screen.ts";
@@ -35,7 +36,7 @@ const entries: { [K in keyof Screens]: { screen: Entry<DataOf<K>> } } = screens;
 const built = (at: Destination): at is keyof Screens => named && Object.hasOwn(entries, at);
 
 const place = (path: string): At => {
-  const url = new URL(path.replace(/^#/, "/"), "o:/");
+  const url = address(path);
   const [head, ...rest] = url.pathname.split("/").filter(Boolean);
   const at = destinations.find((d) => d.id === head)?.id ?? "today";
   return { at, path: url.pathname, rest, picked: rest[0] ?? null, which: url.searchParams.get("which") };
@@ -62,7 +63,7 @@ export const openworks = (o: Openworks): Local => ({
     const fill = filler(o.slots ?? {});
     const [photo, own] = [await photoPage(o.photo, at), o.screens?.[at.at]];
     const drawn = photo ?? (own ? await own(fill, at.picked) : await page(o, { ...at, shell, fill }));
-    return frame(at.at, shell, drawn);
+    return boxed(frame(at.at, shell, drawn), path);
   },
   act: async (a, path) => {
     const at = place(path);
