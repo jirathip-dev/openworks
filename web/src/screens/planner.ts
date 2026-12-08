@@ -1,5 +1,5 @@
 import type { Action, Answer, Block, Tone } from "@jirathip-dev/blocks";
-import { chip, contents, expiring, jobDays, open, picker, popover, requiredBox, requiredSection, requirement, type OpenSeat, type Required, type Requirements, type SeatDocuments } from "../documents.ts";
+import { alike, chip, contents, expiring, open, picker, seatPeople, vacant, popover, requiredBox, requiredSection, requirement, type OpenSeat, type Required, type Requirements, type SeatDocuments } from "../documents.ts";
 import type { Entry } from "../screen.ts";
 import type { Fill, Page } from "../shell.ts";
 
@@ -137,7 +137,6 @@ const stages: { id: Stage; label: string }[] = [
   { id: "ok", label: "Approved" },
 ];
 
-const vacant = (s: SeatDocuments | OpenSeat): s is OpenSeat => "candidates" in s;
 
 const pdf = (j: Job, d: Seated): Block[] => [
   d.pdf === "building"
@@ -155,16 +154,15 @@ const seated = (crew: string, j: Job, d: Seated | undefined): Block[] =>
           id: "seats",
           header: `${crew} · seats`,
           blocks: [
-            { type: "text", id: "seats-note", markdown: `Each seat's documents are judged on the job's days, ${jobDays(j.start, j.end)}. Tap a chip to see them${d.seats.some(vacant) ? ", or an open seat to pick someone" : ""}.` },
-            { type: "list", id: "seat-rows", rows: d.seats.map((s) => (vacant(s) ? open(s) : chip(s))) },
+            { type: "list", id: "seat-rows", rows: d.seats.map((s) => (vacant(s) ? open(s, alike(d.seats, s)[0] ?? s) : chip(s))) },
             ...pdf(j, d),
           ],
         },
       ]
     : [];
 
-const sheets = (o: Opened, org: string | null): Block[] => [
-  ...(o.documents?.seats.map((s) => (vacant(s) ? picker(s, { job: o.job.title, start: o.job.start, end: o.job.end, org }) : popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: o.documents?.zone ?? "+00:00" }))) ?? []),
+const sheets = (o: Opened, d = o.documents): Block[] => [
+  ...(d?.seats.filter((s) => !vacant(s) || alike(d.seats, s)[0] === s).flatMap((s) => (vacant(s) ? picker(s, { job: o.job.title, start: o.job.start }) : [popover(s, { job: o.job.title, start: o.job.start, end: o.job.end, zone: d.zone })])) ?? []),
   ...(o.required?.write ? [requiredBox(o.job, o.required)] : []),
 ];
 
@@ -365,17 +363,18 @@ export const asked = (rest: string[]): Ask => {
   return { view: "timeline" };
 };
 
-export const planner = (ask: Ask, p: Plan, fill: Fill, org: string | null = null): Page => {
+export const planner = (ask: Ask, p: Plan, fill: Fill): Page => {
   const actions = [{ action: "new-job", label: "New job" }];
   if (ask.view === "month") return { id: "planner-month", actions, blocks: [chips("month"), ...month(p, ask.day)] };
   if (ask.view === "table") return { id: "planner-table", actions, blocks: [chips("table"), table(p)] };
   if (ask.panel === "new") return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), form(p)] };
-  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open), ...sheets(p.open, org)] };
+  if (ask.panel && p.open?.job.id === ask.panel.job) return { id: "planner-job", actions, blocks: [chips("timeline"), timeline(p), facts(p, p.open, fill), worked(p, p.open), ...sheets(p.open)] };
   return { actions, blocks: [chips("timeline"), figures(p), timeline(p)] };
 };
 
-const steer = async (a: Action, ask: Ask, read: () => Promise<Plan | null>): Promise<Answer | undefined> => {
+const steer = async (a: Action, ask: Ask, read: () => Promise<Plan | null>, host: (a: Action) => Promise<Answer>): Promise<Answer | undefined> => {
   const values = a.values ?? {};
+  if (a.action === "seat-people") return seatPeople(a, (await read())?.open?.documents?.seats ?? [], host);
   if (a.action === "new-job") return { open: "/planner/new" };
   if (a.action === "view") {
     const view = [values["view"]].flat()[0];
@@ -393,6 +392,6 @@ const steer = async (a: Action, ask: Ask, read: () => Promise<Plan | null>): Pro
 
 export const screen: Entry<Plan | null> = {
   none: null,
-  page: (p, at) => (p ? planner(asked(at.rest), p, at.fill, at.shell.org) : { blocks: [] }),
-  act: (a, at, read) => (read ? steer(a, asked(at.rest), read) : undefined),
+  page: (p, at) => (p ? planner(asked(at.rest), p, at.fill) : { blocks: [] }),
+  act: (a, at, read, host) => (read ? steer(a, asked(at.rest), read, host) : undefined),
 };

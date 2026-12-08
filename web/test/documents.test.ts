@@ -74,8 +74,7 @@ const modal = (blocks: Block[], id: string) => {
 
 test("both chips open the popover: the required types first, then Other documents (N)", async () => {
   const blocks = await drawn([ana, ben]);
-  const note = find(blocks, "seats-note");
-  assert.equal(note?.type === "text" && note.markdown, "Each seat's documents are judged on the job's days, Mon 14 Dec to Fri 18 Dec. Tap a chip to see them.");
+  assert.equal(find(blocks, "seats-note"), undefined);
   const rows = find(blocks, "seat-rows");
   assert.deepEqual(rows?.type === "list" && rows.rows, [
     { type: "row", id: "s1", title: "Ana Silva", subtitle: "Lead", badge: { text: "✓ valid", tone: "ok" }, tap: { sheet: "documents-w1" }, accessory: "chevron" },
@@ -130,7 +129,7 @@ test("a document that runs out during the job draws the amber chip and names its
 test("the seats end with the Crew documents PDF button and a line naming each missing or expiring document", async () => {
   const blocks = await drawn([ana, ben, lena]);
   const seats = find(blocks, "seats");
-  assert.deepEqual(seats?.type === "section" && ids(seats.blocks), ["seats-note", "seat-rows", "crew-documents-pdf", "crew-documents-note"]);
+  assert.deepEqual(seats?.type === "section" && ids(seats.blocks), ["seat-rows", "crew-documents-pdf", "crew-documents-note"]);
   assert.deepEqual(find(blocks, "crew-documents-pdf"), { type: "button", id: "crew-documents-pdf", label: "Crew documents PDF", action: "crew-documents-pdf", values: { job: "j1" } });
   assert.deepEqual(find(blocks, "crew-documents-note"), {
     type: "text",
@@ -213,63 +212,85 @@ const picker = (blocks: Block[]) => {
   return m;
 };
 
-test("each picker candidate shows the chip their seat shows once they are seated", async () => {
+test("each picker row shows the icon and tone of the chip their seat shows once they are seated", async () => {
   const blocks = await screen(plan([rigger(people)]));
   for (const p of people) {
-    const card = find(picker(blocks).blocks, `pick-${p.worker}`);
+    const r = find(picker(blocks).blocks, p.worker);
     const seated = await screen(plan([{ seat: "s3", title: "Rigger", worker: p.worker, name: p.name, chip: p.chip, needed: [], other: [], write: false }]));
     const row = find(seated, "s3");
-    assert.ok(card?.type === "card" && row?.type === "row" && card.badge, p.name);
-    assert.deepEqual(card.badge, row.badge, p.name);
+    const docs = r && "cells" in r ? r.cells["docs"] : undefined;
+    assert.ok(row?.type === "row" && row.badge && typeof docs === "object" && docs !== null && "tone" in docs, p.name);
+    assert.equal(docs.tone, row.badge.tone, p.name);
+    assert.ok(row.badge.text.startsWith(`${docs.text} `), p.name);
   }
-  const badges = people.map((p) => {
-    const card = find(picker(blocks).blocks, `pick-${p.worker}`);
-    return card?.type === "card" && card.badge?.text;
-  });
-  assert.deepEqual(badges, ["✕ not valid", "⚠ expires during job", "✓ valid", "✓ valid", "✕ not valid"]);
 });
 
-test("the picker lists valid, then expiring, then not valid, free before booked, with every reason and booking written out and a Seat button that never blocks", async () => {
+test("the picker is a checklist grouped by crew, one line a person, with no intro", async () => {
   const blocks = await screen(plan([rigger(people)]));
   const m = picker(blocks);
   assert.equal(m.title, "Seat a Rigger · Install, Bay 4");
-  assert.equal(m.message, "A Rigger here needs First aid, Working at height and Rigging. Each person is judged on the job's days, Mon 14 Dec to Fri 18 Dec. Anyone can be seated: the chip informs, it never blocks.");
+  assert.equal(m.message, undefined);
   assert.equal(m.cancel, "Close");
-  assert.deepEqual(find(m.blocks, "find"), { type: "form", id: "find", fields: [{ type: "search", name: "who", label: "Search", placeholder: "Name or crew", filters: "candidates" }] });
-  const list = find(m.blocks, "candidates");
-  assert.ok(list?.type === "list");
-  assert.deepEqual(list.rows.map((r) => r.id), ["pick-w5", "pick-w6", "pick-w7", "pick-w2", "pick-w8"]);
-  assert.deepEqual(find(m.blocks, "pick-w5"), {
-    type: "card",
-    id: "pick-w5",
-    title: "Marco Bianchi",
-    badge: { text: "✓ valid", tone: "ok" },
-    subtitle: "Crew B",
-    blocks: [],
-    buttons: [{ type: "button", id: "seat-w5", label: "Seat", action: "seat-person", values: { seat: "s3", worker: "w5" }, style: "primary" }],
-  });
-  const said = (id: string) => {
-    const t = find(m.blocks, id);
-    return t?.type === "text" && t.markdown;
-  };
-  assert.equal(said("why-w6"), "**Booked** on Roof sheeting, Wed 16 Dec to Tue 22 Dec");
-  assert.equal(said("why-w7"), "⚠ Working at height expires Wed 16 Dec, during the job  \n**Booked** on Inspection, Library, Tue 15 Dec to Thu 17 Dec");
-  assert.equal(said("why-w2"), "✕ Rigging missing  \n✕ Working at height expires Fri 11 Dec, before the job");
-  assert.equal(said("why-w8"), "✕ First aid expired Mon 2 Nov");
-  const w8 = find(m.blocks, "pick-w8");
-  assert.equal(w8?.type === "card" && w8.subtitle, "No crew");
+  assert.deepEqual(find(m.blocks, "find"), { type: "form", id: "find", fields: [{ type: "search", name: "who", label: "Search", placeholder: "Name or crew", filters: "candidates-s3" }] });
+  const t = find(m.blocks, "candidates-s3");
+  assert.ok(t?.type === "table");
+  assert.deepEqual(t.select, { actions: [{ action: "seat-people", label: "Seat" }] });
+  assert.deepEqual(
+    t.rows.map((r) => (r.group ? `${String(r.cells["name"])}:` : r.id)),
+    ["Crew A:", "w2", "Crew B:", "w5", "w6", "Crew C:", "w7", "No crew:", "w8"],
+  );
+  assert.deepEqual(find(m.blocks, "w5"), { id: "w5", cells: { name: "Marco Bianchi", docs: { text: "✓", tone: "ok" } } });
+  assert.deepEqual(find(m.blocks, "w6"), { id: "w6", cells: { name: "Priya Nair", docs: { text: "✓", tone: "ok" }, booked: { text: "booked", tone: "mute" } }, tap: { sheet: "why-s3-w6" } });
+  assert.deepEqual(find(m.blocks, "w2"), { id: "w2", cells: { name: "Ben Okafor", docs: { text: "✕", tone: "bad" } }, tap: { sheet: "why-s3-w2" } });
 });
 
-test("an open seat sits among the seats and opens its picker; with no one left the picker says so and Close takes the focus", async () => {
+test("a ⚠, ✕ or booked row's reasons open on tap as short chips", async () => {
+  const blocks = await screen(plan([rigger(people)]));
+  const reasons = (worker: string) => {
+    const m = find(blocks, `why-s3-${worker}`);
+    const l = m?.type === "modal" ? find(m.blocks, `why-rows-s3-${worker}`) : undefined;
+    return l?.type === "list" ? l.rows.map((r) => (r.type === "row" ? [r.title, r.subtitle ?? r.value ?? "", r.badge?.text] : [])) : undefined;
+  };
+  assert.deepEqual(reasons("w2"), [
+    ["Rigging", "", "✕ Missing"],
+    ["Working at height", "Fri 11 Dec", "✕ Before job"],
+  ]);
+  assert.deepEqual(reasons("w7"), [
+    ["Working at height", "Wed 16 Dec", "⚠ During job"],
+    ["Inspection, Library", "Tue 15 Dec to Thu 17 Dec", "Booked"],
+  ]);
+  assert.deepEqual(reasons("w8"), [["First aid", "Mon 2 Nov", "✕ Expired"]]);
+  assert.deepEqual(reasons("w6"), [["Roof sheeting", "Wed 16 Dec to Tue 22 Dec", "Booked"]]);
+  assert.equal(find(blocks, "why-s3-w5"), undefined);
+});
+
+test("an open seat sits among the seats and opens its picker; with no one left the picker says so in one line", async () => {
   const blocks = await screen(plan([{ seat: "s1", title: "Lead", worker: "w1", name: "Ana Silva", chip: "valid", needed: [], other: [], write: false }, rigger([])]));
   const rows = find(blocks, "seat-rows");
   assert.deepEqual(rows?.type === "list" && rows.rows.map((r) => r.id), ["s1", "s3"]);
   assert.deepEqual(find(blocks, "s3"), { type: "row", id: "s3", title: "Open seat", subtitle: "Rigger", value: "Assign", tap: { sheet: "assign-s3" }, accessory: "chevron" });
-  const note = find(blocks, "seats-note");
-  assert.equal(note?.type === "text" && note.markdown, "Each seat's documents are judged on the job's days, Mon 14 Dec to Fri 18 Dec. Tap a chip to see them, or an open seat to pick someone.");
+  assert.equal(find(blocks, "seats-note"), undefined);
   const m = picker(blocks);
-  assert.deepEqual(m.blocks, [{ type: "text", id: "no-one", markdown: "**No one is left to seat.** Everyone else in Northgate Works is already seated on Install, Bay 4. Add people in Crew and equipment." }]);
-  assert.deepEqual([m.ok, m.cancel], ["Close", undefined]);
+  assert.deepEqual(m.blocks, [{ type: "text", id: "no-one", markdown: "No one left to seat." }]);
+  assert.deepEqual([m.message, m.cancel], [undefined, "Close"]);
+});
+
+test("open seats with one title share one picker, and its ticks seat each person in the next open seat through the host", async () => {
+  const two = plan([rigger(people), { ...rigger(people), seat: "s5" }]);
+  const blocks = await screen(two);
+  assert.deepEqual([find(blocks, "s3"), find(blocks, "s5")].map((r) => r?.type === "row" && r.tap), [{ sheet: "assign-s3" }, { sheet: "assign-s3" }]);
+  assert.equal(find(blocks, "assign-s5"), undefined);
+  const seen: unknown[] = [];
+  const o = openworks({ read: { planner: () => two }, act: (a) => (seen.push([a.action, a.values]), { close: true }) });
+  const tick = (rows: string[]) => Promise.resolve(o.act({ action: "seat-people", block: "candidates-s3", screen: "planner", values: { rows } }, "/planner/job/j1"));
+  assert.deepEqual(await tick(["w5", "w7"]), { close: true });
+  assert.deepEqual(seen, [
+    ["seat-person", { seat: "s3", worker: "w5" }],
+    ["seat-person", { seat: "s5", worker: "w7" }],
+  ]);
+  seen.length = 0;
+  assert.deepEqual(await tick(["w5", "w7", "w2"]), { toast: { title: "2 open seats", tone: "bad" } });
+  assert.deepEqual(seen, []);
 });
 
 const counted = (id: string, start: string, end: string, documents?: Requirements): Job => ({ ...job, id, title: `Job ${id}`, start, end, documents });

@@ -53,7 +53,7 @@ const paged = async <K extends keyof Screens>(o: Openworks, k: K, at: Drawn): Pr
 
 const page = async (o: Openworks, at: Drawn): Promise<Page> => (built(at.at) ? paged(o, at.at, at) : { blocks: [] });
 
-const answer = <K extends keyof Screens>(o: Openworks, k: K, a: Action, at: At, host: () => Promise<Answer>) => entries[k].screen.act?.(a, at, reader(o, k, at), host);
+const answer = <K extends keyof Screens>(o: Openworks, k: K, a: Action, at: At, host: (a?: Action) => Promise<Answer>) => entries[k].screen.act?.(a, at, reader(o, k, at), host);
 
 export const openworks = (o: Openworks): Local => ({
   screen: async (path) => {
@@ -66,7 +66,7 @@ export const openworks = (o: Openworks): Local => ({
   },
   act: async (a, path) => {
     const at = place(path);
-    const host = async () => (await o.act?.(a, path)) ?? {};
+    const host = async (b: Action = a) => (await o.act?.(b, path)) ?? {};
     const photo = await photoAnswer(o.photo, a, at);
     const mine = photo === null && !o.screens?.[at.at] && built(at.at) ? await answer(o, at.at, a, at, host) : photo;
     return mine ?? (await host());
